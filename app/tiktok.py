@@ -27,6 +27,10 @@ class UserNotFound(TikTokError):
     pass
 
 
+class LoginRequired(TikTokError):
+    pass
+
+
 def normalize_username(raw: str) -> str | None:
     s = raw.strip()
     m = re.search(r"tiktok\.com/@([A-Za-z0-9._]+)", s)
@@ -102,6 +106,54 @@ async def user_detail(s: AsyncSession, username: str) -> dict:
         "room_id": None,
         "is_live": False,
     }
+
+
+# Stream qualities from worst to best, as TikTok names them in its two formats.
+_LIVE_QUALITY = ("ld", "SD1", "sd", "SD2", "hd", "HD1", "uhd", "FULL_HD1", "origin", "ORIGION")
+LIVE_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+           "Chrome/131.0.0.0 Safari/537.36")
+
+
+async def live_stream_url(s: AsyncSession, room_id: str) -> str:
+    """Best video stream URL (FLV preferred) for a live room, straight from TikTok's webcast API."""
+    r = await s.get("https://webcast.tiktok.com/webcast/room/info/", params={"aid": "1988", "room_id": room_id})
+    try:
+        d = r.json()
+    except Exception:
+        raise TikTokError(f"live room info HTTP {r.status_code} (blocked / rate-limited?)")
+    code = d.get("status_code")
+    if code == 4003110:
+        raise LoginRequired("this live is 18+ / logged-in only - paste cookies from a logged-in "
+                            "TikTok account (18+) in Settings")
+    data = d.get("data") or {}
+    if code or data.get("status") != 2:
+        raise TikTokError(f"live room info: status_code {code}, room status {data.get('status')}")
+    su = data.get("stream_url") or {}
+    rank = {q: i for i, q in enumerate(_LIVE_QUALITY)}
+    found: list[tuple[int, int, str]] = []  # (quality rank, prefer flv, url)
+    try:
+        inner = json.loads(su["live_core_sdk_data"]["pull_data"]["stream_data"])["data"]
+    except (KeyError, TypeError, ValueError):
+        inner = {}
+    for q, v in inner.items():
+        main = (v or {}).get("main") or {}
+        try:
+            if json.loads(main.get("sdk_params") or "{}").get("VCodec") == "":
+                continue  # audio-only rendition
+        except ValueError:
+            pass
+        for kind, pref in (("flv", 1), ("hls", 0)):
+            if str(main.get(kind) or "").startswith("http"):
+                found.append((rank.get(q, -1), pref, main[kind]))
+    for q, url in (su.get("flv_pull_url") or {}).items():
+        if str(url).startswith("http"):
+            found.append((rank.get(q, -1), 1, url))
+    for key in ("hls_pull_url", "rtmp_pull_url"):
+        if str(su.get(key) or "").startswith("http"):
+            found.append((rank["origin"] - 1, 0, su[key]))
+    if not found:
+        raise TikTokError("live room info: no stream URLs")
+    return max(found)[2]
 
 
 async def story_items(s: AsyncSession, user_id: str) -> list[dict]:
@@ -205,7 +257,7 @@ async def run_ytdlp(args: list[str], tag: str, proxy: str = "", raw: bool = Fals
             continue
         if line.startswith("ERROR"):
             errors.append(line)
-            if not NO_FORMATS_RE.search(line):  # photo posts are handled by the caller
+            if not raw and not NO_FORMATS_RE.search(line):  # caller handles photo posts / raw errors
                 log.warning("[%s] %s", tag, line[:300])
         elif line.startswith("WARNING"):
             log.debug("[%s] %s", tag, line)

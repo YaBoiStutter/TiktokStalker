@@ -108,6 +108,7 @@ class Worker:
         self.db = db
         self.recordings: dict[str, Recording] = {}
         self.skip_rooms: dict[str, str] = {}  # username -> live room the user manually stopped
+        self.live_fail: dict[str, str] = {}  # username -> live room we couldn't record (log it once)
         self.fails: dict[tuple[str, str], int] = {}  # consecutive failures per (username, kind)
         self.busy: set[tuple[str, str]] = set()
         self.tasks: set[asyncio.Task] = set()
@@ -299,15 +300,18 @@ class Worker:
         # schedule first, so a failure still backs off
         self.db.update_account(username, next_live=_next(_f(s, "live_interval", 0.5)))
         info = await self._resolve(username)
+        failing = info["is_live"] and self.live_fail.get(username) == info["room_id"]
         self.db.update_account(username, last_live=time.time(), is_live=int(info["is_live"]),
-                               last_error=None)
+                               **({} if failing else {"last_error": None}))
         if not info["is_live"]:
             self.skip_rooms.pop(username, None)
+            self.live_fail.pop(username, None)
         elif self.skip_rooms.get(username) == info["room_id"]:
             pass  # user pressed STOP on this broadcast
         elif username not in self.recordings:
             check_disk(s)
-            log.info("[%s] is LIVE - starting recording", username)
+            if not failing:  # same broadcast we already failed on: retry quietly
+                log.info("[%s] is LIVE - starting recording", username)
             stamp = time.strftime("%Y%m%d_%H%M%S")
             rec = Recording(username, user_dir(username, "lives") / f"{username}_{stamp}",
                             room_id=info["room_id"])
@@ -319,9 +323,16 @@ class Worker:
         s = self.db.settings()
         kept = 0
         try:
-            cmd = await self._recorder_cmd(rec, s["proxy"])
-            if not cmd:
+            try:
+                cmd = await self._recorder_cmd(rec, s["proxy"])
+            except tiktok.TikTokError as e:
+                if self.live_fail.get(u) != rec.room_id:
+                    log.warning("[%s] live: can't record: %s", u, e)
+                self.live_fail[u] = rec.room_id or ""
+                if self.db.account(u):
+                    self.db.update_account(u, last_error=f"live: {e}"[:300], error_at=time.time())
                 return
+            self.live_fail.pop(u, None)
             rec.proc = await asyncio.create_subprocess_exec(
                 *cmd, env=tiktok.ytdlp_env(),
                 stdin=asyncio.subprocess.PIPE if cmd[0] != sys.executable else asyncio.subprocess.DEVNULL,
@@ -358,7 +369,7 @@ class Worker:
                 self.db.update_account(u, next_live=nxt)
             self.poke()
 
-    async def _recorder_cmd(self, rec: Recording, proxy: str) -> list[str] | None:
+    async def _recorder_cmd(self, rec: Recording, proxy: str) -> list[str]:
         """Ask yt-dlp for the live stream's URL (a few seconds), then record it with ffmpeg alone.
 
         Keeping yt-dlp running for the whole live would cost ~55 MB of RAM per recording just to
@@ -369,14 +380,24 @@ class Worker:
         ffmpeg = shutil.which("ffmpeg")
         if not ffmpeg or (proxy and not proxy.startswith("http")):
             return [*tiktok.ytdlp_cmd(proxy), "--no-part", *fmt, "-o", f"{rec.stem}.%(ext)s", url_tpl]
-        code, out, errors = await tiktok.run_ytdlp(
-            [*fmt, "--print", "%(url)s", "--print", "%(http_headers)j", url_tpl], rec.username, proxy,
-            raw=True)
-        if code != 0 or len(out) < 2 or not out[-2].startswith("http"):
-            log.warning("[%s] live: could not get the stream URL: %s", rec.username,
-                        (errors[-1] if errors else f"yt-dlp exit {code}")[:300])
-            return None
-        stream, headers = out[-2], json.loads(out[-1] or "{}")
+        stream, headers = None, {"User-Agent": tiktok.LIVE_UA, "Referer": "https://www.tiktok.com/"}
+        if rec.room_id:
+            # Our own lookup: one HTTP request, and it uses the room id we already have.
+            try:
+                async with tiktok.new_session(proxy) as sess:
+                    stream = await tiktok.live_stream_url(sess, rec.room_id)
+            except tiktok.LoginRequired:
+                raise
+            except Exception as e:
+                log.info("[%s] live: direct stream lookup failed (%s), asking yt-dlp", rec.username, e)
+        if not stream:
+            code, out, errors = await tiktok.run_ytdlp(
+                [*fmt, "--print", "%(url)s", "--print", "%(http_headers)j", url_tpl], rec.username, proxy,
+                raw=True)
+            if code != 0 or len(out) < 2 or not out[-2].startswith("http"):
+                err = errors[-1] if errors else f"yt-dlp exit {code}"
+                raise tiktok.TikTokError(f"could not get the stream URL: {err.removeprefix('ERROR: ')}"[:300])
+            stream, headers = out[-2], json.loads(out[-1] or "{}")
         cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]  # no -nostdin: STOP sends 'q'
 
         if headers.get("User-Agent"):
