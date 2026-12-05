@@ -1,0 +1,48 @@
+from __future__ import annotations
+
+import os
+import secrets
+from pathlib import Path
+
+CONFIG_DIR = Path(os.environ.get("CONFIG_DIR", "/config"))
+DOWNLOAD_DIR = Path(os.environ.get("DOWNLOAD_DIR", "/downloads"))
+PORT = int(os.environ.get("PORT", "8080"))
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
+YTDLP_AUTO_UPDATE = os.environ.get("YTDLP_AUTO_UPDATE", "true").lower() not in ("0", "false", "no")
+
+DB_PATH = CONFIG_DIR / "tiktokstalker.db"
+ARCHIVE_PATH = CONFIG_DIR / "archive.txt"
+COOKIES_PATH = CONFIG_DIR / "cookies.txt"
+YTDLP_DIR = CONFIG_DIR / ".ytdlp"  # self-updated copy of yt-dlp lives here
+
+# Defaults for settings editable in the web UI (stored in SQLite).
+DEFAULT_SETTINGS: dict[str, str] = {
+    "posts_interval": "30",     # minutes between checks for new posts
+    "stories_interval": "60",   # minutes between story checks
+    "live_interval": "2",       # minutes between "is live?" checks
+    "initial_posts": "10",      # posts to grab when a user is first added (0 = entire history)
+    "recent_window": "30",      # newest N posts scanned on each later check
+    "max_parallel": "2",        # simultaneous post/story download jobs (lives don't count)
+    "remux_lives": "1",         # convert finished .flv recordings to .mp4
+    "save_audio": "0",          # also save the soundtrack of photo slideshows / image stories
+    "proxy": "",                # optional http/socks proxy for everything
+}
+
+
+def ensure_dirs() -> None:
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def secret_key() -> str:
+    """Stable session-signing key, generated on first run."""
+    p = CONFIG_DIR / ".secret_key"
+    if p.exists():
+        return p.read_text().strip()
+    key = secrets.token_urlsafe(48)
+    p.write_text(key)
+    try:
+        p.chmod(0o600)
+    except OSError:
+        pass
+    return key

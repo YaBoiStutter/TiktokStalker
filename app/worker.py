@@ -1,0 +1,471 @@
+"""Background scheduler: polls every account on staggered timers.
+
+One loop wakes every few seconds, works out which checks are due, and spawns them.
+Live checks are a single small HTTP request; posts/stories downloads share a
+concurrency limit; each live recording runs as its own yt-dlp process.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import random
+import shutil
+import signal
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import config, tiktok
+from .db import DB
+
+log = logging.getLogger("worker")
+
+
+def _f(settings: dict, key: str, lo: float) -> float:
+    try:
+        return max(lo, float(settings.get(key) or config.DEFAULT_SETTINGS[key]))
+    except ValueError:
+        return float(config.DEFAULT_SETTINGS[key])
+
+
+def _next(minutes: float) -> float:
+    # +/-10% jitter so requests don't line up into an obvious bot pattern
+    return time.time() + minutes * 60 * random.uniform(0.9, 1.1)
+
+
+def _default_signals() -> None:
+    # Children inherit "ignored" signal dispositions (e.g. when launched from a background shell);
+    # make sure yt-dlp/ffmpeg actually react to Ctrl+C so recordings close cleanly.
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+
+def user_dir(username: str, kind: str) -> Path:
+    p = config.DOWNLOAD_DIR / username / kind
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+@dataclass
+class Recording:
+    username: str
+    stem: Path
+    started: float = field(default_factory=time.time)
+    proc: asyncio.subprocess.Process | None = None
+    stopping: bool = False
+    room_id: str | None = None
+
+    def size(self) -> int:
+        total = 0
+        for p in self.stem.parent.glob(self.stem.name + ".*"):
+            try:
+                total += p.stat().st_size
+            except OSError:
+                pass
+        return total
+
+
+class Limiter:
+    """Semaphore whose limit can change at runtime (read from settings)."""
+
+    def __init__(self, limit_fn):
+        self.limit_fn = limit_fn
+        self.active = 0
+        self.cond = asyncio.Condition()
+
+    async def __aenter__(self):
+        async with self.cond:
+            await self.cond.wait_for(lambda: self.active < self.limit_fn())
+            self.active += 1
+
+    async def __aexit__(self, *exc):
+        async with self.cond:
+            self.active -= 1
+            self.cond.notify_all()
+
+
+class Worker:
+    def __init__(self, db: DB):
+        self.db = db
+        self.recordings: dict[str, Recording] = {}
+        self.skip_rooms: dict[str, str] = {}  # username -> live room the user manually stopped
+        self.busy: set[tuple[str, str]] = set()
+        self.tasks: set[asyncio.Task] = set()
+        self.wake = asyncio.Event()
+        self.limiter = Limiter(lambda: int(_f(self.db.settings(), "max_parallel", 1)))
+        self.ytdlp_version = "?"
+        self.started = time.time()
+
+    # ------------------------------------------------------------ public --
+    def poke(self) -> None:
+        self.wake.set()
+
+    def check_now(self, username: str) -> None:
+        self.db.update_account(username, next_posts=0, next_stories=0, next_live=0)
+        self.poke()
+
+    async def stop_recording(self, username: str) -> bool:
+        rec = self.recordings.get(username)
+        if not rec or not rec.proc:
+            return False
+        if rec.room_id:
+            self.skip_rooms[username] = rec.room_id  # don't immediately re-record the same broadcast
+        if not rec.stopping:
+            rec.stopping = True
+            self._spawn(self._kill_recorder(rec))
+        return True
+
+    async def _kill_recorder(self, rec: Recording) -> None:
+        """Ctrl+C the recorder's process group (yt-dlp + ffmpeg finalise the file), escalating if it hangs."""
+        proc = rec.proc
+        assert proc
+        for sig, wait in ((signal.SIGINT, 15), (signal.SIGTERM, 10), (signal.SIGKILL, 0)):
+            try:
+                os.killpg(proc.pid, sig)
+            except ProcessLookupError:
+                return
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=wait or 5)
+                return
+            except asyncio.TimeoutError:
+                log.warning("[%s] recorder ignored %s, escalating", rec.username, sig.name)
+
+    async def run(self) -> None:
+        self._spawn(self._ytdlp_updater())
+        log.info("worker started")
+        while True:
+            try:
+                self._tick()
+            except Exception:
+                log.exception("scheduler tick failed")
+            try:
+                await asyncio.wait_for(self.wake.wait(), timeout=10)
+            except asyncio.TimeoutError:
+                pass
+            self.wake.clear()
+
+    async def shutdown(self) -> None:
+        for u in list(self.recordings):
+            await self.stop_recording(u)
+        # give recordings a moment to flush & remux
+        deadline = time.time() + 25
+        while self.recordings and time.time() < deadline:
+            await asyncio.sleep(0.5)
+        for t in list(self.tasks):
+            t.cancel()
+
+    # ---------------------------------------------------------- internal --
+    def _spawn(self, coro) -> None:
+        t = asyncio.create_task(coro)
+        self.tasks.add(t)
+        t.add_done_callback(self.tasks.discard)
+
+    def _tick(self) -> None:
+        now = time.time()
+        for a in self.db.accounts():
+            if not a["enabled"]:
+                continue
+            u = a["username"]
+            if a["do_lives"] and u not in self.recordings and a["next_live"] <= now:
+                self._job(u, "live", self._check_live)
+            if a["do_posts"] and a["next_posts"] <= now:
+                self._job(u, "posts", self._check_posts)
+            if a["do_stories"] and a["next_stories"] <= now:
+                self._job(u, "stories", self._check_stories)
+
+    def _job(self, username: str, kind: str, fn) -> None:
+        key = (username, kind)
+        if key in self.busy:
+            return
+        self.busy.add(key)
+
+        async def wrapper():
+            try:
+                await fn(username)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                log.warning("[%s] %s check failed: %s", username, kind, e)
+                if self.db.account(username):
+                    self.db.update_account(username, last_error=f"{kind}: {e}"[:300], error_at=time.time())
+            finally:
+                self.busy.discard(key)
+
+        self._spawn(wrapper())
+
+    async def _resolve(self, username: str) -> dict:
+        """Ensure we know the numeric user id / secUid (also returns live status)."""
+        s = self.db.settings()
+        async with tiktok.new_session(s["proxy"]) as sess:
+            info = await tiktok.room_info(sess, username)
+        self.db.update_account(username, user_id=info["user_id"], sec_uid=info["sec_uid"],
+                               nickname=info["nickname"])
+        return info
+
+    # -- live --------------------------------------------------------------
+    async def _check_live(self, username: str) -> None:
+        s = self.db.settings()
+        # schedule first, so a failure still backs off
+        self.db.update_account(username, next_live=_next(_f(s, "live_interval", 0.5)))
+        info = await self._resolve(username)
+        self.db.update_account(username, last_live=time.time(), is_live=int(info["is_live"]),
+                               last_error=None)
+        if not info["is_live"]:
+            self.skip_rooms.pop(username, None)
+        elif self.skip_rooms.get(username) == info["room_id"]:
+            pass  # user pressed STOP on this broadcast
+        elif username not in self.recordings:
+            log.info("[%s] is LIVE - starting recording", username)
+            stamp = time.strftime("%Y%m%d_%H%M%S")
+            rec = Recording(username, user_dir(username, "lives") / f"{username}_{stamp}",
+                            room_id=info["room_id"])
+            self.recordings[username] = rec
+            self._spawn(self._record(rec))
+
+    async def _record(self, rec: Recording) -> None:
+        u = rec.username
+        s = self.db.settings()
+        try:
+            rec.proc = await asyncio.create_subprocess_exec(
+                *tiktok.ytdlp_cmd(s["proxy"]), "--no-part", "-o", f"{rec.stem}.%(ext)s",
+                f"https://www.tiktok.com/@{u}/live",
+                env=tiktok.ytdlp_env(), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+                start_new_session=True,  # own process group, so STOP reaches ffmpeg too
+                preexec_fn=_default_signals,
+            )
+            assert rec.proc.stdout
+            async for raw in rec.proc.stdout:
+                line = raw.decode(errors="replace").strip()
+                if line.startswith("ERROR"):
+                    log.warning("[%s] live: %s", u, line)
+            code = await rec.proc.wait()
+            log.info("[%s] recording ended (exit %s, %.0f min, %.1f MB)", u, code,
+                     (time.time() - rec.started) / 60, rec.size() / 1e6)
+            files = [p for p in rec.stem.parent.glob(rec.stem.name + ".*") if p.is_file()]
+            kept = 0
+            for p in files:
+                if p.stat().st_size < 200_000:  # aborted start, nothing useful
+                    p.unlink(missing_ok=True)
+                    continue
+                kept += 1
+                await self._finalise(p, s["remux_lives"] == "1")
+            if kept:
+                self.db.bump(u, "n_lives", kept)
+        finally:
+            self.recordings.pop(u, None)
+            if self.db.account(u):
+                # re-check soon: either they're still live (stream hiccup) or we'll see them offline
+                self.db.update_account(u, next_live=time.time() + 20)
+            self.poke()
+
+    async def _finalise(self, src: Path, remux: bool) -> None:
+        """yt-dlp records lives as MPEG-TS/FLV (crash-safe). If it was interrupted before its own
+        fix-up step, the file may be raw TS with an .mp4 name - detect the real container and fix it."""
+        ffprobe, ffmpeg = shutil.which("ffprobe"), shutil.which("ffmpeg")
+        if not ffprobe or not ffmpeg:
+            return
+        p = await asyncio.create_subprocess_exec(
+            ffprobe, "-v", "error", "-show_entries", "format=format_name", "-of", "csv=p=0", str(src),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+        )
+        fmt = (await p.communicate())[0].decode().strip()
+        if fmt not in ("mpegts", "flv"):
+            return  # already a proper mp4 (or unreadable - leave it alone)
+        if not remux:
+            want = src.with_suffix(".ts" if fmt == "mpegts" else ".flv")
+            if want != src:
+                os.replace(src, want)
+            return
+        dst = src.with_suffix(".mp4")
+        tmp = src.with_name(src.stem + ".remux.mp4")
+        p = await asyncio.create_subprocess_exec(
+            ffmpeg, "-nostdin", "-loglevel", "error", "-y", "-i", str(src), "-c", "copy",
+            "-movflags", "+faststart", str(tmp),
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+        )
+        _, err = await p.communicate()
+        if p.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
+            os.replace(tmp, dst)
+            if src != dst:
+                src.unlink(missing_ok=True)
+            log.info("remuxed %s (%s) -> %s", src.name, fmt, dst.name)
+        else:
+            tmp.unlink(missing_ok=True)
+            log.warning("remux failed for %s (kept original): %s", src.name, err.decode()[-300:])
+
+    # -- posts -------------------------------------------------------------
+    async def _check_posts(self, username: str) -> None:
+        s = self.db.settings()
+        self.db.update_account(username, next_posts=_next(_f(s, "posts_interval", 5)))
+        a = self.db.account(username)
+        if not a:
+            return
+        if not a["sec_uid"]:
+            await self._resolve(username)
+            a = self.db.account(username)
+        first = not a["posts_initialized"]
+        window = int(_f(s, "recent_window", 1))
+        limit = int(_f(s, "initial_posts", 0)) if first else window
+        # prefer the stable secUid form; the @url form needs a page scrape that breaks more often
+        target = f"tiktokuser:{a['sec_uid']}" if a["sec_uid"] else f"https://www.tiktok.com/@{username}"
+        args = [
+            "--download-archive", str(config.ARCHIVE_PATH),
+            "--print", "after_move:filepath",
+            "-o", str(user_dir(username, "posts") / "%(upload_date)s_%(id)s.%(ext)s"),
+        ]
+        if limit > 0:
+            args += ["--playlist-end", str(int(limit))]
+        async with self.limiter:
+            log.info("[%s] checking posts%s", username, " (first run)" if first else "")
+            code, saved, errors = await tiktok.run_ytdlp(args + [target], username, s["proxy"])
+            photo_ids = [m.group(1) for e in errors for m in [tiktok.NO_FORMATS_RE.search(e)] if m]
+            n_photos = await self._save_photo_posts(username, photo_ids, s["proxy"]) if photo_ids else 0
+            if first and 0 < limit < window:
+                # Mark older posts inside the scan window as done, so the next check
+                # doesn't backfill them and ignore the "initial posts" setting.
+                await self._archive_only(target, limit + 1, window, username, s["proxy"])
+        errors = [e for e in errors if not tiktok.NO_FORMATS_RE.search(e)]
+        total = len(saved) + n_photos
+        if total:
+            self.db.bump(username, "n_posts", total)
+        fields = {"last_posts": time.time()}
+        if not errors or total:
+            fields["posts_initialized"] = 1
+            fields["last_error"] = None
+        if errors and not total:
+            fields["last_error"] = ("posts: " + errors[-1])[:300]
+            fields["error_at"] = time.time()
+        self.db.update_account(username, **fields)
+        if total:
+            log.info("[%s] %d new post(s)", username, total)
+
+    async def _archive_only(self, target: str, start: int, end: int, username: str, proxy: str) -> None:
+        proc = await asyncio.create_subprocess_exec(
+            *tiktok.ytdlp_cmd(proxy), "--flat-playlist", "--playlist-items", f"{start}:{end}",
+            "--print", "id", target,
+            env=tiktok.ytdlp_env(), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+        )
+        out, _ = await proc.communicate()
+        ids = [x for x in out.decode().split() if x.isdigit()]
+        if ids:
+            with open(config.ARCHIVE_PATH, "a") as f:
+                f.writelines(f"tiktok {i}\n" for i in ids)
+            log.info("[%s] skipped %d older post(s) (initial posts limit)", username, len(ids))
+
+    async def _save_photo_posts(self, username: str, ids: list[str], proxy: str) -> int:
+        """Slideshow posts: yt-dlp finds no video, so scrape the images ourselves."""
+        n = 0
+        outdir = user_dir(username, "posts")
+        async with tiktok.new_session(proxy) as sess:
+            for item_id in ids:
+                try:
+                    it = await tiktok.item_detail(sess, username, item_id)
+                    day = time.strftime("%Y%m%d", time.localtime(int(it.get("createTime") or time.time())))
+                    if not await self._save_images(sess, username, it, outdir / f"{day}_{item_id}"):
+                        raise tiktok.TikTokError("no images in item")
+                    # record in yt-dlp's archive so it skips this post from now on
+                    with open(config.ARCHIVE_PATH, "a") as f:
+                        f.write(f"tiktok {item_id}\n")
+                    n += 1
+                except Exception as e:
+                    log.warning("[%s] photo post %s failed: %s", username, item_id, e)
+        return n
+
+    async def _save_images(self, sess, username: str, it: dict, stem: Path) -> int:
+        images = ((it.get("imagePost") or {}).get("images")) or []
+        saved = 0
+        for i, img in enumerate(images, 1):
+            urls = (img.get("imageURL") or {}).get("urlList") or []
+            if not urls:
+                continue
+            p = await tiktok.fetch_to(sess, urls[0], stem.with_name(f"{stem.name}_{i:02d}"), "jpg")
+            log.info("[%s] saved %s", username, p.name)
+            saved += 1
+        music = (it.get("music") or {}).get("playUrl")
+        if saved and music and self.db.settings().get("save_audio") == "1":
+            try:
+                await tiktok.fetch_to(sess, music, stem.with_name(f"{stem.name}_audio"), "mp3")
+            except Exception:
+                pass
+        return saved
+
+    # -- stories -----------------------------------------------------------
+    async def _check_stories(self, username: str) -> None:
+        s = self.db.settings()
+        self.db.update_account(username, next_stories=_next(_f(s, "stories_interval", 5)))
+        a = self.db.account(username)
+        if not a:
+            return
+        uid = a["user_id"] or (await self._resolve(username))["user_id"]
+        new = 0
+        async with self.limiter, tiktok.new_session(s["proxy"]) as sess:
+            items = await tiktok.story_items(sess, uid)
+            outdir = user_dir(username, "stories")
+            for it in items:
+                sid = str(it.get("id") or "")
+                if not sid or self.db.seen(username, "story", sid):
+                    continue
+                day = time.strftime("%Y%m%d", time.localtime(int(it.get("createTime") or time.time())))
+                stem = outdir / f"{day}_{sid}"
+                try:
+                    await self._save_story(sess, username, it, stem, s["proxy"])
+                    self.db.mark_seen(username, "story", sid)
+                    new += 1
+                except Exception as e:
+                    log.warning("[%s] story %s failed: %s", username, sid, e)
+        if new:
+            self.db.bump(username, "n_stories", new)
+            log.info("[%s] %d new story item(s)", username, new)
+        self.db.update_account(username, last_stories=time.time())
+
+    async def _save_story(self, sess, username: str, it: dict, stem: Path, proxy: str) -> None:
+        if (it.get("imagePost") or {}).get("images"):
+            if not await self._save_images(sess, username, it, stem):
+                raise tiktok.TikTokError("no image URLs")
+            return
+        video = it.get("video") or {}
+        url = video.get("playAddr") or video.get("downloadAddr")
+        if url:
+            p = await tiktok.fetch_to(sess, url, stem, "mp4")
+            log.info("[%s] saved story %s", username, p.name)
+            return
+        # Fall back to yt-dlp on the item's normal video URL
+        code, saved, errors = await tiktok.run_ytdlp(
+            ["--print", "after_move:filepath", "-o", f"{stem}.%(ext)s",
+             f"https://www.tiktok.com/@{username}/video/{it['id']}"],
+            username, proxy,
+        )
+        if not saved:
+            raise tiktok.TikTokError(errors[-1] if errors else f"yt-dlp exit {code}")
+
+    # -- yt-dlp self update ------------------------------------------------
+    async def _ytdlp_updater(self) -> None:
+        while True:
+            if config.YTDLP_AUTO_UPDATE:
+                await self._update_ytdlp()
+            self.ytdlp_version = await tiktok.ytdlp_version()
+            log.info("yt-dlp version %s", self.ytdlp_version)
+            await asyncio.sleep(24 * 3600)
+
+    async def _update_ytdlp(self) -> None:
+        """TikTok breaks yt-dlp often; keep a fresh copy in /config without rebuilding the image."""
+        new = config.YTDLP_DIR.with_name(".ytdlp-new")
+        shutil.rmtree(new, ignore_errors=True)
+        p = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
+            "--no-deps", "--upgrade", "--target", str(new), "yt-dlp",
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+        )
+        _, err = await p.communicate()
+        if p.returncode == 0 and (new / "yt_dlp").is_dir():
+            old = config.YTDLP_DIR.with_name(".ytdlp-old")
+            shutil.rmtree(old, ignore_errors=True)
+            if config.YTDLP_DIR.exists():
+                os.replace(config.YTDLP_DIR, old)
+            os.replace(new, config.YTDLP_DIR)
+            shutil.rmtree(old, ignore_errors=True)
+        else:
+            shutil.rmtree(new, ignore_errors=True)
+            log.warning("yt-dlp self-update failed (using bundled copy): %s", err.decode()[-200:])

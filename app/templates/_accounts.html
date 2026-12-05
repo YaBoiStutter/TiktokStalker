@@ -1,0 +1,64 @@
+{% if recordings %}
+<h2>Recording</h2>
+<div class="section">
+  <table class="grid">
+    <thead><tr><th>Account</th><th>Duration</th><th>Size</th><th></th></tr></thead>
+    <tbody>
+    {% for r in recordings %}
+    <tr>
+      <td><span class="live">&#9679; REC</span> @{{ r.username }}</td>
+      <td>{{ r.elapsed|hms }}</td>
+      <td>{{ '%.1f'|format(r.mb) }} MB</td>
+      <td class="actions">{% if r.stopping %}<span class="grey">Stopping&hellip;</span>{% else %}
+        <form method="post" action="/accounts/{{ r.username }}/stop"><button class="danger">Stop</button></form>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+<h2>Accounts ({{ accounts|length }})</h2>
+<div class="section">
+{% if not accounts %}
+  <p class="grey" style="margin:4px">No accounts yet. Add one above.</p>
+{% else %}
+  <table class="grid">
+    <thead><tr><th>Account</th><th>Download</th><th>Last checked</th><th>Saved</th><th>Actions</th></tr></thead>
+    <tbody>
+    {% for a in accounts %}
+    {% set b = busy.get(a.username, []) %}
+    <tr class="{{ '' if a.enabled else 'off' }}">
+      <td>
+        <a href="https://www.tiktok.com/@{{ a.username }}" target="_blank" rel="noopener noreferrer"><b>@{{ a.username }}</b></a>
+        {% if a.is_live %}<span class="live">LIVE</span>{% if a.username in skipped %} <span class="grey small">(stopped)</span>{% endif %}{% endif %}
+        {% if not a.enabled %}<span class="grey small">(paused)</span>{% endif %}
+        {% if a.nickname %}<div class="grey small">{{ a.nickname }}</div>{% endif %}
+        {% if a.last_error %}<div class="err" title="{{ a.last_error }}">Error: {{ a.last_error[:90] }} ({{ a.error_at|ago }})</div>{% endif %}
+      </td>
+      <td class="small">
+        {% for field, label in [('do_posts', 'Posts'), ('do_stories', 'Stories'), ('do_lives', 'Lives')] %}
+        <form method="post" action="/accounts/{{ a.username }}/toggle/{{ field }}" style="margin:0">
+          <label><input type="checkbox" {{ 'checked' if a[field] }} onchange="this.form.submit()"> {{ label }}</label>
+        </form>
+        {% endfor %}
+      </td>
+      <td class="small" style="white-space:nowrap">
+        Posts: {{ 'checking&hellip;'|safe if 'posts' in b else a.last_posts|ago }}<br>
+        Stories: {{ 'checking&hellip;'|safe if 'stories' in b else a.last_stories|ago }}<br>
+        Live: {{ a.last_live|ago }}
+      </td>
+      <td class="small" style="white-space:nowrap">
+        {{ a.n_posts }} posts<br>{{ a.n_stories }} stories<br>{{ a.n_lives }} lives
+      </td>
+      <td class="actions">
+        <form method="post" action="/accounts/{{ a.username }}/check"><button>Check now</button></form>
+        <form method="post" action="/accounts/{{ a.username }}/toggle/enabled"><button>{{ 'Pause' if a.enabled else 'Resume' }}</button></form>
+        <form method="post" action="/accounts/{{ a.username }}/delete" onsubmit="return confirm('Stop watching @{{ a.username }}? Downloaded files are kept.')"><button class="danger">Delete</button></form>
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+{% endif %}
+</div>

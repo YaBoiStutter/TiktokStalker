@@ -1,0 +1,6 @@
+data/
+.venv/
+.env
+**/__pycache__
+.git
+gettysburg-patterns/

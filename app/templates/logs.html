@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block body %}
+<h2>Log (newest first) &nbsp;<a href="/logs" style="color:#fff;font-weight:normal">refresh</a></h2>
+<div class="logs">{% for t, lvl, msg in lines %}<div class="{{ lvl }}"><span class="t">{{ t }}</span> {{ msg }}</div>{% else %}<span class="grey">Nothing logged yet.</span>{% endfor %}</div>
+{% endblock %}

@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Log in - TikTok Stalker{% endblock %}
+{% block page %}
+<div class="box login">
+  <div class="top"><h1>TikTok Stalker</h1></div>
+  <div class="content">
+    <form method="post" action="/login">
+      <table class="kv">
+        <tr><td class="k"><label for="pw">Password:</label></td>
+            <td><input id="pw" type="password" name="password" autofocus autocomplete="current-password" style="width:100%;box-sizing:border-box"></td></tr>
+        <tr><td></td><td><button class="primary">Log in</button></td></tr>
+      </table>
+      {% if error %}<p class="err">Incorrect password.</p>{% endif %}
+    </form>
+  </div>
+</div>
+{% endblock %}

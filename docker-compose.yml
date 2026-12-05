@@ -1,0 +1,21 @@
+services:
+  tiktokstalker:
+    build: .
+    image: tiktokstalker:latest
+    container_name: tiktokstalker
+    restart: unless-stopped
+    # Unraid: 99:100 (nobody:users) so files on the array get normal share permissions.
+    # On a Mac you can leave this as-is or set PUID/PGID to `id -u` / `id -g`.
+    user: "${PUID:-99}:${PGID:-100}"
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    environment:
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
+      TZ: ${TZ:-Europe/London}
+      YTDLP_AUTO_UPDATE: "true"
+    volumes:
+      - ${CONFIG_PATH:-./data/config}:/config
+      - ${DOWNLOADS_PATH:-./data/downloads}:/downloads
+    # Recordings get killed hard after this; give remuxing time to finish.
+    stop_grace_period: 40s
+    mem_limit: 512m

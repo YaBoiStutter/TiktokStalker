@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block body %}
+{% if saved %}<div class="msg">Settings saved.</div>{% endif %}
+<form method="post" action="/settings">
+  <h2>Checking</h2>
+  <div class="section">
+    <table class="kv">
+      <tr><td class="k"><label for="posts_interval">Check for new posts every:</label></td>
+          <td><input class="num" id="posts_interval" name="posts_interval" type="number" min="5" step="1" value="{{ s.posts_interval }}"> minutes</td></tr>
+      <tr><td class="k"><label for="stories_interval">Check for stories every:</label></td>
+          <td><input class="num" id="stories_interval" name="stories_interval" type="number" min="5" step="1" value="{{ s.stories_interval }}"> minutes
+              <span class="help">Stories disappear after 24 hours, so keep this well under that.</span></td></tr>
+      <tr><td class="k"><label for="live_interval">Check if live every:</label></td>
+          <td><input class="num" id="live_interval" name="live_interval" type="number" min="0.5" step="0.5" value="{{ s.live_interval }}"> minutes
+              <span class="help">One small request per account. Lower catches the start of a live sooner.</span></td></tr>
+    </table>
+  </div>
+
+  <h2>Downloads</h2>
+  <div class="section">
+    <table class="kv">
+      <tr><td class="k"><label for="initial_posts">When adding an account, download:</label></td>
+          <td><input class="num" id="initial_posts" name="initial_posts" type="number" min="0" value="{{ s.initial_posts }}"> latest posts
+              <span class="help">0 = their whole history.</span></td></tr>
+      <tr><td class="k"><label for="recent_window">After that, look at the newest:</label></td>
+          <td><input class="num" id="recent_window" name="recent_window" type="number" min="1" value="{{ s.recent_window }}"> posts each check</td></tr>
+      <tr><td class="k"><label for="max_parallel">Downloads at once:</label></td>
+          <td><input class="num" id="max_parallel" name="max_parallel" type="number" min="1" max="10" value="{{ s.max_parallel }}">
+              <span class="help">Post and story downloads. Live recordings don't count.</span></td></tr>
+      <tr><td class="k"><label for="save_audio">Save audio files:</label></td>
+          <td><input id="save_audio" name="save_audio" type="checkbox" value="1" {{ 'checked' if s.save_audio == '1' }}>
+              <span class="help">Saves the soundtrack of photo slideshows and image stories as a separate audio file. Videos keep their sound either way.</span></td></tr>
+      <tr><td class="k"><label for="remux_lives">Convert lives to MP4:</label></td>
+          <td><input id="remux_lives" name="remux_lives" type="checkbox" value="1" {{ 'checked' if s.remux_lives == '1' }}>
+              <span class="help">Converts each live recording to .mp4 when it finishes.</span></td></tr>
+    </table>
+  </div>
+
+  <h2>Network</h2>
+  <div class="section">
+    <table class="kv">
+      <tr><td class="k"><label for="proxy">Proxy:</label></td>
+          <td><input class="wide" id="proxy" name="proxy" value="{{ s.proxy }}" placeholder="http://host:port or socks5://host:port">
+              <span class="help">Leave blank for none.</span></td></tr>
+      <tr><td class="k"><label for="cookies">Cookies (cookies.txt):</label></td>
+          <td><textarea id="cookies" name="cookies" placeholder="{{ 'Cookies loaded. Paste new ones to replace them.' if has_cookies else 'Optional. Paste a Netscape cookies.txt from a logged-in tiktok.com browser.' }}"></textarea>
+              <span class="help">
+                Status: {% if has_cookies %}<span class="ok">loaded</span>
+                &nbsp;<label><input type="checkbox" name="clear_cookies" value="1"> Clear</label>{% else %}none{% endif %}.
+                Only needed for private accounts, or if TikTok starts blocking anonymous requests.
+              </span></td></tr>
+    </table>
+  </div>
+
+  <div class="savebar"><button class="primary">Save settings</button></div>
+</form>
+{% endblock %}

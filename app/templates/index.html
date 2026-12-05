@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block body %}
+{% if msg %}<div class="msg">{{ msg }}</div>{% endif %}
+
+<h2>Status</h2>
+<div class="section" id="status">{% include "_status.html" %}</div>
+
+<h2>Add account</h2>
+<div class="section">
+  <form method="post" action="/accounts/add" class="addrow">
+    <input name="usernames" placeholder="username, @handle or profile URL (separate several with commas)" autocomplete="off" required>
+    <button class="primary">Add</button>
+  </form>
+</div>
+
+<div id="accounts">{% include "_accounts.html" %}</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// Refresh status and the account table every 10s.
+async function swap(id, url) {
+  const r = await fetch(url, {credentials: "same-origin"});
+  if (r.status === 401) { location.href = "/login"; return; }
+  if (r.ok) document.getElementById(id).innerHTML = await r.text();
+}
+setInterval(() => {
+  if (document.hidden) return;
+  swap("accounts", "/partials/accounts").catch(() => {});
+  swap("status", "/partials/status").catch(() => {});
+}, 10000);
+</script>
+{% endblock %}

@@ -1,0 +1,185 @@
+"""Thin layer over TikTok's public web endpoints and the yt-dlp CLI."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+import sys
+from http.cookiejar import MozillaCookieJar
+from pathlib import Path
+
+from curl_cffi.requests import AsyncSession
+
+from . import config
+
+log = logging.getLogger("tiktok")
+
+USERNAME_RE = re.compile(r"^[a-z0-9._]{2,24}$")
+
+
+class TikTokError(Exception):
+    pass
+
+
+def normalize_username(raw: str) -> str | None:
+    s = raw.strip()
+    m = re.search(r"tiktok\.com/@([A-Za-z0-9._]+)", s)
+    if m:
+        s = m.group(1)
+    s = s.lstrip("@").strip().lower()
+    return s if USERNAME_RE.match(s) else None
+
+
+# ---------------------------------------------------------------- HTTP ----
+
+def new_session(proxy: str = "") -> AsyncSession:
+    kw = {"impersonate": "chrome", "timeout": 30}
+    if proxy:
+        kw["proxies"] = {"http": proxy, "https": proxy}
+    s = AsyncSession(**kw)
+    s.headers.update({"Referer": "https://www.tiktok.com/"})
+    if config.COOKIES_PATH.exists() and config.COOKIES_PATH.stat().st_size:
+        try:
+            jar = MozillaCookieJar(str(config.COOKIES_PATH))
+            jar.load(ignore_discard=True, ignore_expires=True)
+            for c in jar:
+                if "tiktok" in c.domain:
+                    s.cookies.set(c.name, c.value, domain=c.domain)
+        except Exception as e:  # malformed file shouldn't break checks
+            log.warning("could not load cookies.txt: %s", e)
+    return s
+
+
+async def room_info(s: AsyncSession, username: str) -> dict:
+    """One cheap call that gives user ids AND live status."""
+    r = await s.get(
+        "https://www.tiktok.com/api-live/user/room/",
+        params={"aid": "1988", "sourceType": "54", "uniqueId": username},
+    )
+    if r.status_code != 200:
+        raise TikTokError(f"room info HTTP {r.status_code}")
+    try:
+        d = r.json()
+    except Exception:
+        raise TikTokError("room info: non-JSON response (blocked / rate-limited?)")
+    data = d.get("data") or {}
+    user = data.get("user") or {}
+    if d.get("message") == "user_not_found":
+        raise TikTokError("user not found - check the spelling of the username")
+    if d.get("statusCode", 0) != 0 or not user.get("id"):
+        raise TikTokError(f"room info: {d.get('message') or d.get('statusCode')}")
+    status = (data.get("liveRoom") or {}).get("status") or user.get("status")
+    return {
+        "user_id": str(user["id"]),
+        "sec_uid": user.get("secUid"),
+        "nickname": user.get("nickname"),
+        "room_id": user.get("roomId"),
+        "is_live": status == 2,
+    }
+
+
+async def story_items(s: AsyncSession, user_id: str) -> list[dict]:
+    r = await s.get(
+        "https://www.tiktok.com/api/story/item_list/",
+        params={"aid": "1988", "authorId": user_id, "count": "20", "cursor": "0", "loadBackward": "false"},
+    )
+    if r.status_code != 200:
+        raise TikTokError(f"stories HTTP {r.status_code}")
+    try:
+        d = r.json()
+    except Exception:
+        raise TikTokError("stories: non-JSON response (blocked / rate-limited?)")
+    return d.get("itemList") or []
+
+
+async def item_detail(s: AsyncSession, username: str, item_id: str) -> dict:
+    """Full item JSON scraped from its web page (used for photo/slideshow posts yt-dlp can't do)."""
+    r = await s.get(f"https://www.tiktok.com/@{username}/video/{item_id}")
+    m = re.search(r'<script[^>]+id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>(.*?)</script>', r.text, re.S)
+    if r.status_code != 200 or not m:
+        raise TikTokError(f"item page HTTP {r.status_code}")
+    scope = json.loads(m.group(1)).get("__DEFAULT_SCOPE__", {})
+    item = ((scope.get("webapp.video-detail") or {}).get("itemInfo") or {}).get("itemStruct")
+    if not item:
+        raise TikTokError("item page: no item data")
+    return item
+
+
+_EXT = {"image/jpeg": "jpg", "image/webp": "webp", "image/png": "png", "image/heic": "heic",
+        "video/mp4": "mp4", "audio/mpeg": "mp3", "audio/mp4": "m4a"}
+
+
+async def fetch_to(s: AsyncSession, url: str, stem: Path, default_ext: str) -> Path:
+    """Download url to <stem>.<ext>, ext chosen from content-type."""
+    r = await s.get(url, timeout=120)
+    if r.status_code != 200 or not r.content:
+        raise TikTokError(f"download HTTP {r.status_code}")
+    ctype = (r.headers.get("content-type") or "").split(";")[0].strip()
+    dest = stem.with_name(f"{stem.name}.{_EXT.get(ctype, default_ext)}")
+    tmp = dest.with_name(dest.name + ".part")
+    tmp.write_bytes(r.content)
+    os.replace(tmp, dest)
+    return dest
+
+
+# -------------------------------------------------------------- yt-dlp ----
+
+def ytdlp_env() -> dict:
+    env = dict(os.environ)
+    if (config.YTDLP_DIR / "yt_dlp").is_dir():
+        env["PYTHONPATH"] = str(config.YTDLP_DIR) + os.pathsep + env.get("PYTHONPATH", "")
+    env.setdefault("XDG_CACHE_HOME", str(config.CONFIG_DIR / ".cache"))
+    env["PYTHONWARNINGS"] = "ignore"
+    return env
+
+
+NO_FORMATS_RE = re.compile(r"\[TikTok\] (\d+): No video formats found")
+
+
+def ytdlp_cmd(proxy: str = "") -> list[str]:
+    cmd = [sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-progress", "--no-mtime",
+           "--retries", "5", "--socket-timeout", "30"]
+    if config.COOKIES_PATH.exists() and config.COOKIES_PATH.stat().st_size:
+        cmd += ["--cookies", str(config.COOKIES_PATH)]
+    if proxy:
+        cmd += ["--proxy", proxy]
+    return cmd
+
+
+async def ytdlp_version() -> str:
+    p = await asyncio.create_subprocess_exec(
+        *ytdlp_cmd(), "--version", env=ytdlp_env(),
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+    )
+    out, _ = await p.communicate()
+    return out.decode().strip() or "?"
+
+
+async def run_ytdlp(args: list[str], tag: str, proxy: str = "") -> tuple[int, list[str], list[str]]:
+    """Run yt-dlp, return (exit code, saved file paths, error lines).
+
+    Callers pass `--print after_move:filepath` so every finished file is echoed on stdout.
+    """
+    proc = await asyncio.create_subprocess_exec(
+        *ytdlp_cmd(proxy), *args, env=ytdlp_env(),
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+    )
+    saved, errors = [], []
+    root = str(config.DOWNLOAD_DIR.resolve())
+    assert proc.stdout
+    async for raw in proc.stdout:
+        line = raw.decode(errors="replace").rstrip()
+        if not line:
+            continue
+        if line.startswith("ERROR"):
+            errors.append(line)
+            if not NO_FORMATS_RE.search(line):  # photo posts are handled by the caller
+                log.warning("[%s] %s", tag, line[:300])
+        elif line.startswith("WARNING"):
+            log.debug("[%s] %s", tag, line)
+        elif os.path.isfile(line) and os.path.realpath(line).startswith(root):
+            saved.append(line)
+            log.info("[%s] saved %s", tag, os.path.basename(line))
+    return await proc.wait(), saved, errors
