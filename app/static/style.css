@@ -159,3 +159,4 @@ form.inline { display: inline; margin: 0; }
 .avatar.blank { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
                 font-weight: bold; color: #6a6a8a; }
 tr.off .avatar { opacity: .5; }
+.size { margin-top: 3px; padding-top: 3px; border-top: 1px dotted #b0b0c8; }

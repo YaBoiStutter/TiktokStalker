@@ -63,6 +63,26 @@ def avatar_path(username: str) -> Path:
     return config.AVATAR_DIR / f"{username}.img"
 
 
+def dir_size(path: Path) -> int:
+    """Total size of the files under path (no symlinks followed, temp files skipped)."""
+    total = 0
+    stack = [path]
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as it:
+                for e in it:
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            stack.append(Path(e.path))
+                        elif e.is_file(follow_symlinks=False) and not e.name.endswith(".part"):
+                            total += e.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return total
+
+
 def user_dir(username: str, kind: str) -> Path:
     p = config.DOWNLOAD_DIR / username / kind
     p.mkdir(parents=True, exist_ok=True)
@@ -114,6 +134,7 @@ class Worker:
         self.skip_rooms: dict[str, str] = {}  # username -> live room the user manually stopped
         self.live_fail: dict[str, str] = {}  # username -> live room we couldn't record (log it once)
         self.avatar_tried: dict[str, float] = {}  # username -> last profile picture download attempt
+        self.total_bytes: int | None = None  # whole downloads folder; None until the first count
         self.fails: dict[tuple[str, str], int] = {}  # consecutive failures per (username, kind)
         self.busy: set[tuple[str, str]] = set()
         self.tasks: set[asyncio.Task] = set()
@@ -175,6 +196,7 @@ class Worker:
     async def run(self) -> None:
         self._spawn(self._ytdlp_updater())
         await self._cleanup_leftovers()  # before the first check, so no live download gets touched
+        self._spawn(self._size_counter())
         log.info("worker started")
         while True:
             try:
@@ -229,6 +251,41 @@ class Worker:
                 for p in orphans:
                     await self._finalise(p, True)
             self._spawn(convert())
+
+    async def _size_counter(self) -> None:
+        """Count disk usage at startup and then daily. Between counts each account is re-measured
+        right after it saves something, so the disks aren't scanned on every page refresh."""
+        while True:
+            try:
+                await self._count_all()
+            except Exception:
+                log.exception("disk usage count failed")
+            await asyncio.sleep(24 * 3600)
+
+    async def _count_all(self) -> None:
+        def scan() -> dict[str, int]:
+            sizes = {}
+            try:
+                with os.scandir(config.DOWNLOAD_DIR) as it:
+                    for e in it:
+                        if e.is_dir(follow_symlinks=False):
+                            sizes[e.name] = dir_size(Path(e.path))
+            except OSError:
+                pass
+            return sizes
+        sizes = await asyncio.to_thread(scan)
+        for a in self.db.accounts():
+            self.db.update_account(a["username"], bytes=sizes.get(a["username"], 0))
+        self.total_bytes = sum(sizes.values())
+
+    async def _measure(self, username: str) -> None:
+        """Re-measure one account's folder after it saved something."""
+        size = await asyncio.to_thread(dir_size, config.DOWNLOAD_DIR / username)
+        a = self.db.account(username)
+        if a:
+            if self.total_bytes is not None:
+                self.total_bytes += size - a["bytes"]
+            self.db.update_account(username, bytes=size)
 
     # ---------------------------------------------------------- internal --
     def _spawn(self, coro) -> None:
@@ -388,6 +445,7 @@ class Worker:
                 await self._finalise(p, s["remux_lives"] == "1")
             if kept:
                 self.db.bump(u, "n_lives", kept)
+                await self._measure(u)
         finally:
             self.recordings.pop(u, None)
             if self.db.account(u):
@@ -559,6 +617,7 @@ class Worker:
         self.db.update_account(username, **fields)
         if total:
             log.info("[%s] %d new post(s)", username, total)
+            await self._measure(username)
 
     @staticmethod
     def _merge_archive(extra: Path) -> None:
@@ -653,6 +712,7 @@ class Worker:
         if new:
             self.db.bump(username, "n_stories", new)
             log.info("[%s] %d new story item(s)", username, new)
+            await self._measure(username)
         self.db.update_account(username, last_stories=time.time())
 
     async def _save_story(self, sess, username: str, it: dict, stem: Path, proxy: str,

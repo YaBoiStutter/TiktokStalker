@@ -55,6 +55,7 @@
       </td>
       <td class="small" style="white-space:nowrap">
         {{ a.n_posts }} posts<br>{{ a.n_stories }} stories<br>{{ a.n_lives }} lives
+        <div class="size"><b>{{ a.bytes|size }}</b></div>
       </td>
       <td class="actions">
         <form method="post" action="/accounts/{{ a.username }}/check"><button>Check now</button></form>

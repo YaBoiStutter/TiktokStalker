@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import io
 import logging
 import secrets
 import shutil
 import time
+import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -71,7 +73,17 @@ def hms(seconds: float) -> str:
     return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}"
 
 
+def size(n) -> str:
+    n = float(n or 0)
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1000:
+            return f"{n:.0f} {unit}" if unit in ("B", "KB") else f"{n:.1f} {unit}"
+        n /= 1000
+    return f"{n:.2f} TB"
+
+
 templates.env.filters["ago"] = ago
+templates.env.filters["size"] = size
 templates.env.filters["hms"] = hms
 
 
@@ -99,6 +111,7 @@ def status_ctx() -> dict:
         "n_watch": sum(1 for a in accts if a["enabled"]),
         "n_rec": len(worker.recordings),
         "total": sum(a["n_posts"] + a["n_stories"] + a["n_lives"] for a in accts),
+        "total_bytes": worker.total_bytes,
         "busy_any": bool(worker.busy),
         "uptime": hms(time.time() - worker.started),
     }
@@ -323,6 +336,49 @@ async def save_settings(request: Request):
             pass
     worker.poke()
     return back("/settings?saved=1")
+
+
+# ------------------------------------------------------------- exports ----
+
+RESTORE_TXT = """TikTok Stalker backup ({when})
+
+To move to a new install:
+  1. Create the new container but don't start it yet (or stop it).
+  2. Copy these files into its config folder (the one mounted at /config),
+     replacing any that are there.
+  3. Start it. Accounts, settings, counts and download history carry over, and
+     files already in the downloads folder aren't downloaded again.
+
+tiktokstalker.db  accounts, settings and counts
+archive.txt       IDs of every post already downloaded
+cookies.txt       only if you ticked "include cookies" (it's a login - keep it private)
+"""
+
+
+def _download(data: bytes, filename: str, media_type: str) -> Response:
+    return Response(data, media_type=media_type, headers={
+        "Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
+
+
+@route("/export/accounts.txt")
+async def export_accounts(request: Request):
+    names = "\n".join(a["username"] for a in db.accounts()) + "\n"
+    return _download(names.encode(), f"tiktokstalker-accounts-{time.strftime('%Y%m%d')}.txt", "text/plain")
+
+
+@route("/export/backup.zip")
+async def export_backup(request: Request):
+    stamp = time.strftime("%Y%m%d-%H%M")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("tiktokstalker.db", db.snapshot())  # consistent copy, even mid-write
+        if config.ARCHIVE_PATH.exists():
+            z.write(config.ARCHIVE_PATH, "archive.txt")
+        if request.query_params.get("cookies") and config.COOKIES_PATH.exists():
+            z.write(config.COOKIES_PATH, "cookies.txt")
+        z.writestr("RESTORE.txt", RESTORE_TXT.format(when=time.strftime("%Y-%m-%d %H:%M")))
+    log.info("backup exported%s", " (with cookies)" if request.query_params.get("cookies") else "")
+    return _download(buf.getvalue(), f"tiktokstalker-backup-{stamp}.zip", "application/zip")
 
 
 @route("/logs")

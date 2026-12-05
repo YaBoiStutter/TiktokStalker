@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     next_live     REAL DEFAULT 0,
     is_live       INTEGER NOT NULL DEFAULT 0,
     needs_login   INTEGER NOT NULL DEFAULT 0,
+    bytes         INTEGER NOT NULL DEFAULT 0,
     n_posts       INTEGER NOT NULL DEFAULT 0,
     n_stories     INTEGER NOT NULL DEFAULT 0,
     n_lives       INTEGER NOT NULL DEFAULT 0,
@@ -65,7 +66,7 @@ ACCOUNT_FIELDS = {
     "enabled", "do_posts", "do_stories", "do_lives", "user_id", "sec_uid", "nickname",
     "posts_initialized", "last_posts", "last_stories", "last_live", "next_posts",
     "next_stories", "next_live", "is_live", "n_posts", "n_stories", "n_lives",
-    "last_error", "error_at", "needs_login",
+    "last_error", "error_at", "needs_login", "bytes",
 }
 
 
@@ -84,6 +85,10 @@ class DB:
             for col, definition in ddl:
                 if col not in have:
                     self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {definition}")
+
+    def snapshot(self) -> bytes:
+        """The whole database as one self-contained SQLite file (includes anything still in the WAL)."""
+        return self.conn.serialize()
 
     # ---- settings ----
     def settings(self) -> dict[str, str]:

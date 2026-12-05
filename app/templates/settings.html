@@ -55,4 +55,21 @@
 
   <div class="savebar"><button class="primary">Save settings</button></div>
 </form>
+
+<h2>Backup</h2>
+<div class="section">
+  <table class="kv">
+    <tr><td class="k">Account list:</td>
+        <td><a class="btn" href="/export/accounts.txt">Download account list</a>
+            <span class="help">One username per line. Paste it into "Add account" on another install.</span></td></tr>
+    <tr><td class="k">Full backup:</td>
+        <td><form method="get" action="/export/backup.zip" style="margin:0">
+              <button>Download backup (.zip)</button>
+              &nbsp;<label><input type="checkbox" name="cookies" value="1"> include cookies</label>
+            </form>
+            <span class="help">Accounts, settings, counts and download history, so nothing is downloaded twice.
+              Restore by copying the files into a new install's config folder before starting it
+              (instructions are inside the zip). Videos aren't included, just the app's own data.</span></td></tr>
+  </table>
+</div>
 {% endblock %}

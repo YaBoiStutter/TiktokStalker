@@ -2,5 +2,6 @@
   <tr><td class="k">Accounts watched:</td><td>{{ n_watch }}</td></tr>
   <tr><td class="k">Recording now:</td><td>{% if n_rec %}<span class="live">{{ n_rec }}</span>{% else %}0{% endif %}</td></tr>
   <tr><td class="k">Files saved:</td><td>{{ total }}</td></tr>
+  <tr><td class="k">Space used:</td><td>{% if total_bytes is none %}<span class="grey">counting&hellip;</span>{% else %}{{ total_bytes|size }}{% endif %}</td></tr>
   <tr><td class="k">Activity:</td><td>{% if busy_any %}<span class="ok">Checking&hellip;</span>{% else %}Idle{% endif %}</td></tr>
 </table>
