@@ -3,8 +3,14 @@ from __future__ import annotations
 import logging
 import time
 from collections import deque
+from datetime import datetime
+from logging.handlers import RotatingFileHandler
+
+from . import config
 
 LOG_LINES: deque = deque(maxlen=1500)
+LOG_FILE = config.CONFIG_DIR / "logs" / "tiktokstalker.log"
+DATEFMT = "%Y-%m-%d %H:%M:%S"
 
 
 class BufferHandler(logging.Handler):
@@ -15,13 +21,36 @@ class BufferHandler(logging.Handler):
             pass
 
 
+def _preload() -> None:
+    """Fill the Logs tab with the end of the previous run's log, so a restart doesn't wipe history."""
+    try:
+        lines = LOG_FILE.read_text(errors="replace").splitlines()[-LOG_LINES.maxlen:]
+    except OSError:
+        return
+    for line in lines:
+        try:
+            ts = datetime.strptime(line[:19], DATEFMT).timestamp()
+            level, msg = line[20:].split(None, 1)
+        except ValueError:
+            continue
+        LOG_LINES.append((ts, level, msg))
+
+
 def setup_logging() -> None:
-    fmt = logging.Formatter("%(asctime)s %(levelname)-7s %(message)s", "%Y-%m-%d %H:%M:%S")
+    fmt = logging.Formatter("%(asctime)s %(levelname)-7s %(message)s", DATEFMT)
     root = logging.getLogger()
     root.setLevel(logging.INFO)
     sh = logging.StreamHandler()
     sh.setFormatter(fmt)
     root.addHandler(sh)
+    try:
+        LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        _preload()
+        fh = RotatingFileHandler(LOG_FILE, maxBytes=1_000_000, backupCount=3, encoding="utf-8")
+        fh.setFormatter(fmt)
+        root.addHandler(fh)
+    except OSError as e:
+        root.warning("file logging disabled: %s", e)
     root.addHandler(BufferHandler())
     for noisy in ("uvicorn.access", "httpx"):
         logging.getLogger(noisy).setLevel(logging.WARNING)

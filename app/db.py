@@ -38,6 +38,26 @@ CREATE TABLE IF NOT EXISTS seen (
 );
 """
 
+def _parse_ddl(schema: str) -> dict[str, list[tuple[str, str]]]:
+    """Pull (column, definition) pairs per table out of SCHEMA, for migrations."""
+    out: dict[str, list[tuple[str, str]]] = {}
+    for block in schema.split(";"):
+        head, _, body = block.partition("(")
+        words = head.split()
+        if not words or words[0].upper() != "CREATE":
+            continue
+        cols = []
+        for line in body.rsplit(")", 1)[0].split(","):
+            parts = line.strip().split(None, 1)
+            if len(parts) == 2 and parts[0].upper() not in ("PRIMARY", "UNIQUE", "FOREIGN", "CHECK"):
+                # PRIMARY KEY can't be added with ALTER TABLE; it only exists in the original CREATE.
+                cols.append((parts[0], parts[1].replace("PRIMARY KEY", "").strip()))
+        out[words[-1]] = cols
+    return out
+
+
+_TABLE_DDL = _parse_ddl(SCHEMA)
+
 ACCOUNT_FIELDS = {
     "enabled", "do_posts", "do_stories", "do_lives", "user_id", "sec_uid", "nickname",
     "posts_initialized", "last_posts", "last_stories", "last_live", "next_posts",
@@ -52,6 +72,15 @@ class DB:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.executescript(SCHEMA)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Add any columns a newer version introduced, so an old database keeps working after an update."""
+        for table, ddl in _TABLE_DDL.items():
+            have = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+            for col, definition in ddl:
+                if col not in have:
+                    self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {definition}")
 
     # ---- settings ----
     def settings(self) -> dict[str, str]:

@@ -30,6 +30,22 @@ def _f(settings: dict, key: str, lo: float) -> float:
         return float(config.DEFAULT_SETTINGS[key])
 
 
+BACKOFF_KEY = {"posts": "posts_interval", "stories": "stories_interval", "live": "live_interval"}
+
+
+def check_disk(settings: dict) -> None:
+    """Refuse to start new downloads when the downloads disk is nearly full."""
+    min_gb = _f(settings, "min_free_gb", 0)
+    if min_gb <= 0:
+        return
+    try:
+        free = shutil.disk_usage(config.DOWNLOAD_DIR).free / 1e9
+    except OSError:
+        return
+    if free < min_gb:
+        raise tiktok.TikTokError(f"low disk space: {free:.1f} GB free (minimum {min_gb:g} GB) - downloads paused")
+
+
 def _next(minutes: float) -> float:
     # +/-10% jitter so requests don't line up into an obvious bot pattern
     return time.time() + minutes * 60 * random.uniform(0.9, 1.1)
@@ -91,6 +107,7 @@ class Worker:
         self.db = db
         self.recordings: dict[str, Recording] = {}
         self.skip_rooms: dict[str, str] = {}  # username -> live room the user manually stopped
+        self.fails: dict[tuple[str, str], int] = {}  # consecutive failures per (username, kind)
         self.busy: set[tuple[str, str]] = set()
         self.tasks: set[asyncio.Task] = set()
         self.wake = asyncio.Event()
@@ -101,6 +118,13 @@ class Worker:
     # ------------------------------------------------------------ public --
     def poke(self) -> None:
         self.wake.set()
+
+    def backfill(self, username: str) -> bool:
+        """Download the latest N posts (N = 'initial posts' setting), skipping files already saved."""
+        if (username, "posts") in self.busy:
+            return False
+        self._job(username, "posts", lambda u: self._check_posts(u, backfill=True))
+        return True
 
     def check_now(self, username: str) -> None:
         self.db.update_account(username, next_posts=0, next_stories=0, next_live=0)
@@ -184,12 +208,24 @@ class Worker:
         async def wrapper():
             try:
                 await fn(username)
+                self.fails.pop(key, None)
             except asyncio.CancelledError:
                 raise
             except Exception as e:
-                log.warning("[%s] %s check failed: %s", username, kind, e)
+                n = self.fails[key] = self.fails.get(key, 0) + 1
+                fields = {"last_error": f"{kind}: {e}"[:300], "error_at": time.time()}
+                if n >= 3:
+                    # Keep failing (typo'd username, banned account, blocked IP)? Back off: double the
+                    # wait each time, up to 6 hours. One success resets it.
+                    base = _f(self.db.settings(), BACKOFF_KEY[kind], 0.5)
+                    delay = min(base * 2 ** (n - 2), 360)
+                    fields[f"next_{'live' if kind == 'live' else kind}"] = time.time() + delay * 60
+                    log.warning("[%s] %s check failed %d times in a row, next try in %.0f min: %s",
+                                username, kind, n, delay, e)
+                else:
+                    log.warning("[%s] %s check failed: %s", username, kind, e)
                 if self.db.account(username):
-                    self.db.update_account(username, last_error=f"{kind}: {e}"[:300], error_at=time.time())
+                    self.db.update_account(username, **fields)
             finally:
                 self.busy.discard(key)
 
@@ -217,6 +253,7 @@ class Worker:
         elif self.skip_rooms.get(username) == info["room_id"]:
             pass  # user pressed STOP on this broadcast
         elif username not in self.recordings:
+            check_disk(s)
             log.info("[%s] is LIVE - starting recording", username)
             stamp = time.strftime("%Y%m%d_%H%M%S")
             rec = Recording(username, user_dir(username, "lives") / f"{username}_{stamp}",
@@ -227,6 +264,7 @@ class Worker:
     async def _record(self, rec: Recording) -> None:
         u = rec.username
         s = self.db.settings()
+        kept = 0
         try:
             rec.proc = await asyncio.create_subprocess_exec(
                 *tiktok.ytdlp_cmd(s["proxy"]), "--no-part", "-o", f"{rec.stem}.%(ext)s",
@@ -244,7 +282,6 @@ class Worker:
             log.info("[%s] recording ended (exit %s, %.0f min, %.1f MB)", u, code,
                      (time.time() - rec.started) / 60, rec.size() / 1e6)
             files = [p for p in rec.stem.parent.glob(rec.stem.name + ".*") if p.is_file()]
-            kept = 0
             for p in files:
                 if p.stat().st_size < 200_000:  # aborted start, nothing useful
                     p.unlink(missing_ok=True)
@@ -256,8 +293,13 @@ class Worker:
         finally:
             self.recordings.pop(u, None)
             if self.db.account(u):
-                # re-check soon: either they're still live (stream hiccup) or we'll see them offline
-                self.db.update_account(u, next_live=time.time() + 20)
+                if kept or rec.stopping:
+                    # Re-check soon: they may still be live (stream hiccup) or we'll see them go offline.
+                    nxt = time.time() + 20
+                else:
+                    # Nothing recorded (blocked, region-locked, stream not ready): don't retry in a tight loop.
+                    nxt = _next(_f(s, "live_interval", 0.5))
+                self.db.update_account(u, next_live=nxt)
             self.poke()
 
     async def _finalise(self, src: Path, remux: bool) -> None:
@@ -296,9 +338,10 @@ class Worker:
             log.warning("remux failed for %s (kept original): %s", src.name, err.decode()[-300:])
 
     # -- posts -------------------------------------------------------------
-    async def _check_posts(self, username: str) -> None:
+    async def _check_posts(self, username: str, backfill: bool = False) -> None:
         s = self.db.settings()
         self.db.update_account(username, next_posts=_next(_f(s, "posts_interval", 5)))
+        check_disk(s)
         a = self.db.account(username)
         if not a:
             return
@@ -307,22 +350,33 @@ class Worker:
             a = self.db.account(username)
         first = not a["posts_initialized"]
         window = int(_f(s, "recent_window", 1))
-        limit = int(_f(s, "initial_posts", 0)) if first else window
+        limit = int(_f(s, "initial_posts", 0)) if (first or backfill) else window
         # prefer the stable secUid form; the @url form needs a page scrape that breaks more often
         target = f"tiktokuser:{a['sec_uid']}" if a["sec_uid"] else f"https://www.tiktok.com/@{username}"
+        posts_dir = user_dir(username, "posts")
+        # Backfill uses a fresh, empty archive so posts that were only *marked* as skipped get
+        # fetched; anything already on disk is still skipped because its filename exists.
+        archive = posts_dir / ".backfill-archive.txt" if backfill else config.ARCHIVE_PATH
+        if backfill:
+            archive.unlink(missing_ok=True)
+        before = {str(p) for p in posts_dir.iterdir()} if backfill else set()
         args = [
-            "--download-archive", str(config.ARCHIVE_PATH),
+            "--download-archive", str(archive),
             "--print", "after_move:filepath",
-            "-o", str(user_dir(username, "posts") / "%(upload_date)s_%(id)s.%(ext)s"),
+            "-o", str(posts_dir / "%(upload_date)s_%(id)s.%(ext)s"),
         ]
         if limit > 0:
             args += ["--playlist-end", str(int(limit))]
         async with self.limiter:
-            log.info("[%s] checking posts%s", username, " (first run)" if first else "")
+            what = "backfilling latest %s posts" % (limit or "all") if backfill else "checking posts"
+            log.info("[%s] %s%s", username, what, " (first run)" if first and not backfill else "")
             code, saved, errors = await tiktok.run_ytdlp(args + [target], username, s["proxy"])
+            saved = [p for p in saved if p not in before]
             photo_ids = [m.group(1) for e in errors for m in [tiktok.NO_FORMATS_RE.search(e)] if m]
             n_photos = await self._save_photo_posts(username, photo_ids, s["proxy"]) if photo_ids else 0
-            if first and 0 < limit < window:
+            if backfill:
+                self._merge_archive(archive)
+            elif first and 0 < limit < window:
                 # Mark older posts inside the scan window as done, so the next check
                 # doesn't backfill them and ignore the "initial posts" setting.
                 await self._archive_only(target, limit + 1, window, username, s["proxy"])
@@ -340,6 +394,23 @@ class Worker:
         self.db.update_account(username, **fields)
         if total:
             log.info("[%s] %d new post(s)", username, total)
+
+    @staticmethod
+    def _merge_archive(extra: Path) -> None:
+        """Append IDs from a temporary yt-dlp archive into the main one, then delete it."""
+        try:
+            new = extra.read_text().splitlines()
+        except OSError:
+            return
+        try:
+            have = set(config.ARCHIVE_PATH.read_text().splitlines())
+        except OSError:
+            have = set()
+        add = [line for line in new if line.strip() and line not in have]
+        if add:
+            with open(config.ARCHIVE_PATH, "a") as f:
+                f.writelines(line + "\n" for line in add)
+        extra.unlink(missing_ok=True)
 
     async def _archive_only(self, target: str, start: int, end: int, username: str, proxy: str) -> None:
         proc = await asyncio.create_subprocess_exec(
@@ -360,6 +431,8 @@ class Worker:
         outdir = user_dir(username, "posts")
         async with tiktok.new_session(proxy) as sess:
             for item_id in ids:
+                if any(outdir.glob(f"*_{item_id}_01.*")):
+                    continue  # already have this slideshow
                 try:
                     it = await tiktok.item_detail(sess, username, item_id)
                     day = time.strftime("%Y%m%d", time.localtime(int(it.get("createTime") or time.time())))
@@ -395,6 +468,7 @@ class Worker:
     async def _check_stories(self, username: str) -> None:
         s = self.db.settings()
         self.db.update_account(username, next_stories=_next(_f(s, "stories_interval", 5)))
+        check_disk(s)
         a = self.db.account(username)
         if not a:
             return

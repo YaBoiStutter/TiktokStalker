@@ -159,7 +159,10 @@ def accounts_ctx() -> dict:
     busy = {}
     for u, kind in worker.busy:
         busy.setdefault(u, []).append(kind)
-    return {"accounts": db.accounts(), "recordings": recs, "busy": busy, "skipped": set(worker.skip_rooms)}
+    # Recording / live accounts first, paused ones last, otherwise alphabetical.
+    accts = sorted(db.accounts(), key=lambda a: (
+        a["username"] not in worker.recordings, not a["is_live"], not a["enabled"], a["username"]))
+    return {"accounts": accts, "recordings": recs, "busy": busy, "skipped": set(worker.skip_rooms)}
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -214,6 +217,17 @@ async def check(username: str):
     return back()
 
 
+@app.post("/accounts/{username}/backfill")
+async def backfill(username: str):
+    if not db.account(username):
+        return back()
+    n = db.settings()["initial_posts"]
+    what = "all posts" if n == "0" else f"the latest {n} posts"
+    if worker.backfill(username):
+        return back(f"/?msg=Backfilling {what} for @{username}. Already-saved posts are skipped.")
+    return back(f"/?msg=@{username} is already checking posts. Try again in a moment.")
+
+
 @app.post("/accounts/{username}/stop")
 async def stop(username: str):
     await worker.stop_recording(username)
@@ -236,7 +250,8 @@ async def settings_form(request: Request):
 
 
 NUMERIC = {"posts_interval": (5, 10080), "stories_interval": (5, 10080), "live_interval": (0.5, 1440),
-           "initial_posts": (0, 100000), "recent_window": (1, 1000), "max_parallel": (1, 10)}
+           "initial_posts": (0, 100000), "recent_window": (1, 1000), "max_parallel": (1, 10),
+           "min_free_gb": (0, 100000)}
 
 
 @app.post("/settings")

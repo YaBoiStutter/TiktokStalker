@@ -53,6 +53,7 @@
       </td>
       <td class="actions">
         <form method="post" action="/accounts/{{ a.username }}/check"><button>Check now</button></form>
+        <form method="post" action="/accounts/{{ a.username }}/backfill"><button title="Download their latest posts using the 'When adding an account' setting. Posts you already have are skipped.">Backfill</button></form>
         <form method="post" action="/accounts/{{ a.username }}/toggle/enabled"><button>{{ 'Pause' if a.enabled else 'Resume' }}</button></form>
         <form method="post" action="/accounts/{{ a.username }}/delete" onsubmit="return confirm('Stop watching @{{ a.username }}? Downloaded files are kept.')"><button class="danger">Delete</button></form>
       </td>
