@@ -1,0 +1,22 @@
+# TikTok Stalker for Unraid - paste this into a Compose Manager stack.
+# It builds straight from GitHub, so nothing needs copying to the server.
+# Edit the four marked lines, then Compose Up. To update: Compose Down, then Compose Up (Build).
+services:
+  tiktokstalker:
+    build: https://github.com/YaBoiStutter/TiktokStalker.git#main
+    image: tiktokstalker:latest
+    container_name: tiktokstalker
+    restart: unless-stopped
+    ports:
+      - "8080:8080"                                   # <- change the LEFT number to pick the web UI port
+    environment:
+      ADMIN_PASSWORD: "change-me"                     # <- web UI password
+      PUID: "99"                                      # nobody
+      PGID: "100"                                     # users
+      TZ: "Europe/London"                             # <- your timezone
+      YTDLP_AUTO_UPDATE: "true"
+    volumes:
+      - /mnt/user/appdata/tiktokstalker:/config
+      - /mnt/user/media/tiktok:/downloads             # <- where videos, stories and lives are saved
+    stop_grace_period: 40s
+    mem_limit: 512m

@@ -2,7 +2,7 @@
 
 A self-hosted Docker container that watches a list of TikTok accounts and automatically:
 
-- **downloads new posts**: videos via yt-dlp, and photo slideshows as images plus audio
+- **downloads new posts**: videos via yt-dlp, and photo slideshows as images (soundtrack optional)
 - **downloads stories**: image and video stories, before they expire after 24h
 - **records lives**: starts recording when the account goes live and stops when the stream ends
 
@@ -26,17 +26,48 @@ downloads/<username>/lives/    <username>_20261205_194236.mp4
 config/                        sqlite db, archive.txt, cookies.txt, self-updated yt-dlp
 ```
 
-## Run it on a Mac (testing)
+## Install on Unraid
 
-You need a Docker runtime: [OrbStack](https://orbstack.dev) (lightweight, recommended) or Docker Desktop.
+You need a compose plugin from the Apps tab: **Compose Manager Plus** or the original **Docker Compose Manager**.
+
+### Option A: paste a compose (simplest)
+
+1. Go to **Docker → Compose → Add New Stack** and name it `tiktokstalker`.
+2. Paste in [`unraid/docker-compose.yml`](unraid/docker-compose.yml) and edit the marked lines: password, port, timezone and downloads path.
+3. Select **Compose Up**. The first build takes a few minutes.
+4. Open `http://<your-server>:8080`, or whichever port you chose.
+
+Docker builds the image straight from this GitHub repo, so you don't need to copy anything to the server.
+
+To update the app, run **Compose Down**, then **Compose Up** with a rebuild. You rarely need to, because yt-dlp updates itself daily inside the container.
+
+### Option B: add the repo with a Git option
+
+If your compose plugin can create a stack from a Git repo, point it at `https://github.com/YaBoiStutter/TiktokStalker` on the `main` branch. It uses the root `docker-compose.yml`. Set these in the stack's environment or env settings:
+
+```
+ADMIN_PASSWORD=something-long
+CONFIG_PATH=/mnt/user/appdata/tiktokstalker
+DOWNLOADS_PATH=/mnt/user/media/tiktok
+WEB_PORT=8080
+TZ=Europe/London
+```
+
+`CONFIG_PATH` and `DOWNLOADS_PATH` are required on purpose, so data never ends up inside the plugin's checkout folder (which may be on the flash drive).
+
+### Permissions
+
+The container starts as root only long enough to take ownership of `/config` and the top level of `/downloads`. It then drops to `PUID:PGID`, which defaults to `99:100` (nobody:users). You don't need to create or `chown` any folders first, and files on the array get normal share permissions.
+
+## Run it locally (testing)
+
+You need Docker: [OrbStack](https://orbstack.dev) (lightweight) or Docker Desktop. The image is multi-arch, so it builds natively on Apple Silicon and on x86.
 
 ```bash
-cp .env.example .env        # set ADMIN_PASSWORD; set PUID=501 PGID=20 on a Mac
+cp .env.example .env        # set ADMIN_PASSWORD; on a Mac also set PUID=501 PGID=20
 docker compose up -d --build
 open http://localhost:8080
 ```
-
-The image is multi-arch. The base image and static ffmpeg build both ship arm64 and amd64, so it builds natively on Apple Silicon and on Unraid.
 
 ### Without Docker
 
@@ -47,42 +78,25 @@ CONFIG_DIR=./data/config DOWNLOAD_DIR=$PWD/data/downloads ADMIN_PASSWORD=pass PO
 
 This needs `ffmpeg`/`ffprobe` on your PATH (`brew install ffmpeg`).
 
-## Deploy on Unraid
-
-1. Install the **Docker Compose Manager** plugin (Apps tab).
-2. Copy this folder to the server, e.g. `/mnt/user/appdata/tiktokstalker-src`.
-3. Create `.env`:
-   ```
-   ADMIN_PASSWORD=something-long
-   PUID=99
-   PGID=100
-   CONFIG_PATH=/mnt/user/appdata/tiktokstalker
-   DOWNLOADS_PATH=/mnt/user/media/tiktok
-   TZ=Europe/London
-   ```
-4. In Docker Compose Manager, add a stack that points to that folder, then select **Compose Up**. Or from a terminal: `docker compose up -d --build`.
-
-The container runs as `99:100` (nobody:users), so files on the array get normal share permissions.
-
 ## Settings (web UI)
 
 | Setting | Default | Notes |
 |---|---|---|
-| posts every | 30 min | |
-| stories every | 60 min | Stories last 24h. |
-| live check every | 2 min | One small request per account. |
-| on new target grab | 10 | Latest posts to download when you add an account. 0 = whole history. Older posts inside the scan window are marked as seen, so they aren't backfilled later. |
-| then scan newest | 30 | How many of the newest posts each check looks at. |
-| parallel jobs | 2 | Post and story jobs. Live recordings don't count toward this. |
-| save audio files | off | Saves the soundtrack of photo slideshows and image stories as a separate `_audio.mp3`. Videos keep their sound either way. |
-| remux lives | on | Converts recordings to `.mp4` when they finish. |
-| proxy | – | `http://` or `socks5://`. Useful if TikTok blocks your region or IP. |
-| cookies.txt | – | Only needed for private or followers-only accounts, or if anonymous requests start getting blocked. |
+| Check for new posts every | 30 min | |
+| Check for stories every | 60 min | Stories last 24h. |
+| Check if live every | 2 min | One small request per account. |
+| When adding an account, download | 10 | Latest posts to download when you add an account. 0 = whole history. Older posts inside the scan window are marked as seen, so they aren't backfilled later. |
+| After that, look at the newest | 30 | How many of the newest posts each check looks at. |
+| Downloads at once | 2 | Post and story downloads. Live recordings don't count toward this. |
+| Save audio files | off | Saves the soundtrack of photo slideshows and image stories as a separate `_audio.mp3`. Videos keep their sound either way. |
+| Convert lives to MP4 | on | Converts recordings to `.mp4` when they finish. |
+| Proxy | – | `http://` or `socks5://`. Useful if TikTok blocks your region or IP. |
+| Cookies (cookies.txt) | – | Only needed for private or followers-only accounts, or if anonymous requests start getting blocked. |
 
-When you press **STOP** on a live, that broadcast is skipped. The next broadcast from the same account is recorded as normal.
+When you press **Stop** on a live, that broadcast is skipped. The next broadcast from the same account is recorded as normal.
 
 ## Caveats
 
-- This relies on TikTok's undocumented web endpoints and on yt-dlp, and TikTok changes things often. Breakages usually come from yt-dlp, which self-updates daily. Check the LOGS page first.
+- This relies on TikTok's undocumented web endpoints and on yt-dlp, and TikTok changes things often. Breakages usually come from yt-dlp, which self-updates daily. Check the Logs tab first.
 - Private accounts need cookies from a logged-in browser session that follows the account.
 - Only download content you have the right to keep. Respect creators' privacy and TikTok's terms.
