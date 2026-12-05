@@ -42,13 +42,23 @@ def normalize_username(raw: str) -> str | None:
 
 # ---------------------------------------------------------------- HTTP ----
 
-def new_session(proxy: str = "") -> AsyncSession:
+def has_cookies() -> bool:
+    return config.COOKIES_PATH.exists() and config.COOKIES_PATH.stat().st_size > 0
+
+
+# yt-dlp's wording when a profile or post needs a logged-in account.
+LOGIN_RE = re.compile(r"account is (?:likely either )?private|Log into an account", re.I)
+
+
+def new_session(proxy: str = "", login: bool = False) -> AsyncSession:
+    """HTTP session. Anonymous unless login=True: cookies are only used where TikTok demands them
+    (private accounts, 18+ lives), so the burner account touches as little as possible."""
     kw = {"impersonate": "chrome", "timeout": 30}
     if proxy:
         kw["proxies"] = {"http": proxy, "https": proxy}
     s = AsyncSession(**kw)
     s.headers.update({"Referer": "https://www.tiktok.com/"})
-    if config.COOKIES_PATH.exists() and config.COOKIES_PATH.stat().st_size:
+    if login and has_cookies():
         try:
             jar = MozillaCookieJar(str(config.COOKIES_PATH))
             jar.load(ignore_discard=True, ignore_expires=True)
@@ -84,6 +94,7 @@ async def room_info(s: AsyncSession, username: str) -> dict:
         "user_id": str(user["id"]),
         "sec_uid": user.get("secUid"),
         "nickname": user.get("nickname"),
+        "avatar": user.get("avatarThumb") or user.get("avatarMedium"),
         "room_id": user.get("roomId"),
         "is_live": status == 2,
     }
@@ -103,6 +114,7 @@ async def user_detail(s: AsyncSession, username: str) -> dict:
         "user_id": str(user["id"]),
         "sec_uid": user.get("secUid"),
         "nickname": user.get("nickname"),
+        "avatar": user.get("avatarThumb") or user.get("avatarMedium"),
         "room_id": None,
         "is_live": False,
     }
@@ -218,10 +230,10 @@ NO_FORMATS_RE = re.compile(r"\[TikTok\] (\d+): (?:No video formats found|Request
 VIDEO_ONLY = "b[vcodec!=none]/bv*+ba"
 
 
-def ytdlp_cmd(proxy: str = "") -> list[str]:
+def ytdlp_cmd(proxy: str = "", login: bool = False) -> list[str]:
     cmd = [sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-progress", "--no-mtime",
            "--retries", "5", "--socket-timeout", "30"]
-    if config.COOKIES_PATH.exists() and config.COOKIES_PATH.stat().st_size:
+    if login and has_cookies():
         cmd += ["--cookies", str(config.COOKIES_PATH)]
     if proxy:
         cmd += ["--proxy", proxy]
@@ -237,7 +249,7 @@ async def ytdlp_version() -> str:
     return out.decode().strip() or "?"
 
 
-async def run_ytdlp(args: list[str], tag: str, proxy: str = "", raw: bool = False
+async def run_ytdlp(args: list[str], tag: str, proxy: str = "", raw: bool = False, login: bool = False
                     ) -> tuple[int, list[str], list[str]]:
     """Run yt-dlp, return (exit code, saved file paths, error lines).
 
@@ -245,7 +257,7 @@ async def run_ytdlp(args: list[str], tag: str, proxy: str = "", raw: bool = Fals
     With raw=True every other stdout line is returned instead of saved files.
     """
     proc = await asyncio.create_subprocess_exec(
-        *ytdlp_cmd(proxy), *args, env=ytdlp_env(),
+        *ytdlp_cmd(proxy, login), *args, env=ytdlp_env(),
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
     )
     saved, errors = [], []

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import sqlite3
 import time
 from typing import Any
@@ -24,6 +25,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     next_stories  REAL DEFAULT 0,
     next_live     REAL DEFAULT 0,
     is_live       INTEGER NOT NULL DEFAULT 0,
+    needs_login   INTEGER NOT NULL DEFAULT 0,
     n_posts       INTEGER NOT NULL DEFAULT 0,
     n_stories     INTEGER NOT NULL DEFAULT 0,
     n_lives       INTEGER NOT NULL DEFAULT 0,
@@ -41,6 +43,7 @@ CREATE TABLE IF NOT EXISTS seen (
 def _parse_ddl(schema: str) -> dict[str, list[tuple[str, str]]]:
     """Pull (column, definition) pairs per table out of SCHEMA, for migrations."""
     out: dict[str, list[tuple[str, str]]] = {}
+    schema = re.sub(r"--[^\n]*", "", schema)  # SQL comments would confuse the comma split below
     for block in schema.split(";"):
         head, _, body = block.partition("(")
         words = head.split()
@@ -62,7 +65,7 @@ ACCOUNT_FIELDS = {
     "enabled", "do_posts", "do_stories", "do_lives", "user_id", "sec_uid", "nickname",
     "posts_initialized", "last_posts", "last_stories", "last_live", "next_posts",
     "next_stories", "next_live", "is_live", "n_posts", "n_stories", "n_lives",
-    "last_error", "error_at",
+    "last_error", "error_at", "needs_login",
 }
 
 

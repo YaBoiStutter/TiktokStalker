@@ -14,6 +14,7 @@ DB_PATH = CONFIG_DIR / "tiktokstalker.db"
 ARCHIVE_PATH = CONFIG_DIR / "archive.txt"
 COOKIES_PATH = CONFIG_DIR / "cookies.txt"
 YTDLP_DIR = CONFIG_DIR / ".ytdlp"  # self-updated copy of yt-dlp lives here
+AVATAR_DIR = CONFIG_DIR / "avatars"  # cached profile pictures, <username>.img
 
 # Defaults for settings editable in the web UI (stored in SQLite).
 DEFAULT_SETTINGS: dict[str, str] = {

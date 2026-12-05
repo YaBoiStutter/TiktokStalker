@@ -34,7 +34,7 @@ docker compose up -d --build
 
 ## Good to know
 
-- **Private accounts** need cookies from a logged-in browser that follows them. Paste them in Settings.
+- **Private accounts and 18+ lives** need cookies from a logged-in browser (a burner account that follows them). Paste them in Settings. Everything else is still fetched logged out.
 - **Region blocks or a blocked IP:** set a proxy in Settings.
 - **Stopping a live** skips the rest of that broadcast. Their next live still records.
 - **Something not working?** Check the Logs tab first. It's usually TikTok changing something, and a yt-dlp update fixes it.

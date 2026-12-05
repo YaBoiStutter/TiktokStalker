@@ -59,6 +59,10 @@ def _default_signals() -> None:
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
 
 
+def avatar_path(username: str) -> Path:
+    return config.AVATAR_DIR / f"{username}.img"
+
+
 def user_dir(username: str, kind: str) -> Path:
     p = config.DOWNLOAD_DIR / username / kind
     p.mkdir(parents=True, exist_ok=True)
@@ -109,6 +113,7 @@ class Worker:
         self.recordings: dict[str, Recording] = {}
         self.skip_rooms: dict[str, str] = {}  # username -> live room the user manually stopped
         self.live_fail: dict[str, str] = {}  # username -> live room we couldn't record (log it once)
+        self.avatar_tried: dict[str, float] = {}  # username -> last profile picture download attempt
         self.fails: dict[tuple[str, str], int] = {}  # consecutive failures per (username, kind)
         self.busy: set[tuple[str, str]] = set()
         self.tasks: set[asyncio.Task] = set()
@@ -284,15 +289,41 @@ class Worker:
                 info = await tiktok.room_info(sess, username)
             except tiktok.UserNotFound:
                 # The live API doesn't know accounts that have never gone live. That just means
-                # "not live" - but we still need their ids, so look them up once from the profile page.
+                # "not live" - but we still need their ids, so look them up from the profile page
+                # (once, then about daily to refresh the profile picture).
                 a = self.db.account(username)
-                if a and a["user_id"]:
+                if a and a["user_id"] and not self._avatar_due(username):
                     return {"user_id": a["user_id"], "sec_uid": a["sec_uid"], "nickname": a["nickname"],
                             "room_id": None, "is_live": False}
                 info = await tiktok.user_detail(sess, username)
+            if info.get("avatar") and self._avatar_due(username):
+                await self._save_avatar(sess, username, info["avatar"])
         self.db.update_account(username, user_id=info["user_id"], sec_uid=info["sec_uid"],
                                nickname=info["nickname"])
         return info
+
+    def _avatar_due(self, username: str) -> bool:
+        """Profile pictures are refreshed about once a day (TikTok's image links expire anyway)."""
+        if time.time() - self.avatar_tried.get(username, 0) < 3600:
+            return False
+        try:
+            return time.time() - avatar_path(username).stat().st_mtime > 24 * 3600
+        except OSError:
+            return True
+
+    async def _save_avatar(self, sess, username: str, url: str) -> None:
+        self.avatar_tried[username] = time.time()
+        try:
+            r = await sess.get(url, timeout=30)
+            if r.status_code != 200 or not r.content or len(r.content) > 2_000_000:
+                raise tiktok.TikTokError(f"HTTP {r.status_code}")
+            dest = avatar_path(username)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dest.with_name(dest.name + ".part")
+            tmp.write_bytes(r.content)
+            os.replace(tmp, dest)
+        except Exception as e:
+            log.debug("[%s] profile picture download failed: %s", username, e)
 
     # -- live --------------------------------------------------------------
     async def _check_live(self, username: str) -> None:
@@ -384,8 +415,15 @@ class Worker:
         if rec.room_id:
             # Our own lookup: one HTTP request, and it uses the room id we already have.
             try:
-                async with tiktok.new_session(proxy) as sess:
-                    stream = await tiktok.live_stream_url(sess, rec.room_id)
+                try:
+                    async with tiktok.new_session(proxy) as sess:
+                        stream = await tiktok.live_stream_url(sess, rec.room_id)
+                except tiktok.LoginRequired:
+                    if not tiktok.has_cookies():
+                        raise
+                    # 18+ / logged-in-only live: this is the one place lives use the cookies.
+                    async with tiktok.new_session(proxy, login=True) as sess:
+                        stream = await tiktok.live_stream_url(sess, rec.room_id)
             except tiktok.LoginRequired:
                 raise
             except Exception as e:
@@ -460,6 +498,11 @@ class Worker:
         if not a["sec_uid"]:
             await self._resolve(username)
             a = self.db.account(username)
+        elif self._avatar_due(username):  # accounts with lives off never get resolved otherwise
+            try:
+                await self._resolve(username)
+            except Exception:
+                pass
         first = not a["posts_initialized"]
         window = int(_f(s, "recent_window", 1))
         limit = int(_f(s, "initial_posts", 0)) if (first or backfill) else window
@@ -480,19 +523,28 @@ class Worker:
         ]
         if limit > 0:
             args += ["--playlist-end", str(int(limit))]
+        login = bool(a["needs_login"])
         async with self.limiter:
             what = "backfilling latest %s posts" % (limit or "all") if backfill else "checking posts"
             log.info("[%s] %s%s", username, what, " (first run)" if first and not backfill else "")
-            code, saved, errors = await tiktok.run_ytdlp(args + [target], username, s["proxy"])
+            code, saved, errors = await tiktok.run_ytdlp(args + [target], username, s["proxy"], login=login)
+            if (not login and not saved and tiktok.has_cookies()
+                    and any(tiktok.LOGIN_RE.search(e) for e in errors)):
+                # Private account: from now on this account (and only this one) uses the cookies.
+                log.info("[%s] private account - using your cookies for it from now on", username)
+                login = True
+                self.db.update_account(username, needs_login=1)
+                code, saved, errors = await tiktok.run_ytdlp(args + [target], username, s["proxy"], login=True)
             saved = [p for p in saved if p not in before]
             photo_ids = [m.group(1) for e in errors for m in [tiktok.NO_FORMATS_RE.search(e)] if m]
-            n_photos = await self._save_photo_posts(username, photo_ids, s["proxy"]) if photo_ids else 0
+            n_photos = (await self._save_photo_posts(username, photo_ids, s["proxy"], login)
+                        if photo_ids else 0)
             if backfill:
                 self._merge_archive(archive)
             elif first and 0 < limit < window:
                 # Mark older posts inside the scan window as done, so the next check
                 # doesn't backfill them and ignore the "initial posts" setting.
-                await self._archive_only(target, limit + 1, window, username, s["proxy"])
+                await self._archive_only(target, limit + 1, window, username, s["proxy"], login)
         errors = [e for e in errors if not tiktok.NO_FORMATS_RE.search(e)]
         total = len(saved) + n_photos
         if total:
@@ -525,9 +577,10 @@ class Worker:
                 f.writelines(line + "\n" for line in add)
         extra.unlink(missing_ok=True)
 
-    async def _archive_only(self, target: str, start: int, end: int, username: str, proxy: str) -> None:
+    async def _archive_only(self, target: str, start: int, end: int, username: str, proxy: str,
+                            login: bool = False) -> None:
         proc = await asyncio.create_subprocess_exec(
-            *tiktok.ytdlp_cmd(proxy), "--flat-playlist", "--playlist-items", f"{start}:{end}",
+            *tiktok.ytdlp_cmd(proxy, login), "--flat-playlist", "--playlist-items", f"{start}:{end}",
             "--print", "id", target,
             env=tiktok.ytdlp_env(), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         )
@@ -538,11 +591,11 @@ class Worker:
                 f.writelines(f"tiktok {i}\n" for i in ids)
             log.info("[%s] skipped %d older post(s) (initial posts limit)", username, len(ids))
 
-    async def _save_photo_posts(self, username: str, ids: list[str], proxy: str) -> int:
+    async def _save_photo_posts(self, username: str, ids: list[str], proxy: str, login: bool = False) -> int:
         """Slideshow posts: yt-dlp finds no video, so scrape the images ourselves."""
         n = 0
         outdir = user_dir(username, "posts")
-        async with tiktok.new_session(proxy) as sess:
+        async with tiktok.new_session(proxy, login) as sess:
             for item_id in ids:
                 if any(outdir.glob(f"*_{item_id}_01.*")):
                     continue  # already have this slideshow
@@ -580,8 +633,9 @@ class Worker:
         if not a:
             return
         uid = a["user_id"] or (await self._resolve(username))["user_id"]
+        login = bool(a["needs_login"])  # only private accounts' stories are fetched logged in
         new = 0
-        async with self.limiter, tiktok.new_session(s["proxy"]) as sess:
+        async with self.limiter, tiktok.new_session(s["proxy"], login) as sess:
             items = await tiktok.story_items(sess, uid)
             outdir = user_dir(username, "stories")
             for it in items:
@@ -591,7 +645,7 @@ class Worker:
                 day = time.strftime("%Y%m%d", time.localtime(int(it.get("createTime") or time.time())))
                 stem = outdir / f"{day}_{sid}"
                 try:
-                    await self._save_story(sess, username, it, stem, s["proxy"])
+                    await self._save_story(sess, username, it, stem, s["proxy"], login)
                     self.db.mark_seen(username, "story", sid)
                     new += 1
                 except Exception as e:
@@ -601,7 +655,8 @@ class Worker:
             log.info("[%s] %d new story item(s)", username, new)
         self.db.update_account(username, last_stories=time.time())
 
-    async def _save_story(self, sess, username: str, it: dict, stem: Path, proxy: str) -> None:
+    async def _save_story(self, sess, username: str, it: dict, stem: Path, proxy: str,
+                          login: bool = False) -> None:
         if (it.get("imagePost") or {}).get("images"):
             if not await self._save_images(sess, username, it, stem):
                 raise tiktok.TikTokError("no image URLs")
@@ -616,7 +671,7 @@ class Worker:
         code, saved, errors = await tiktok.run_ytdlp(
             ["--print", "after_move:filepath", "-f", tiktok.VIDEO_ONLY, "-o", f"{stem}.%(ext)s",
              f"https://www.tiktok.com/@{username}/video/{it['id']}"],
-            username, proxy,
+            username, proxy, login=login,
         )
         if not saved:
             raise tiktok.TikTokError(errors[-1] if errors else f"yt-dlp exit {code}")

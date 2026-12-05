@@ -153,3 +153,9 @@ form.inline { display: inline; margin: 0; }
 
 .logtools { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0; }
 .logtools .help { display: inline; margin: 0; }
+
+.acct { display: flex; gap: 8px; align-items: flex-start; }
+.avatar { flex: none; width: 36px; height: 36px; object-fit: cover; border: 2px inset #e0e0ee; background: #dcdce8; }
+.avatar.blank { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
+                font-weight: bold; color: #6a6a8a; }
+tr.off .avatar { opacity: .5; }

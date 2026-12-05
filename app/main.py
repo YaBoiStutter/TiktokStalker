@@ -13,7 +13,7 @@ from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
@@ -21,7 +21,7 @@ from starlette.templating import Jinja2Templates
 from . import config, logbuf
 from .db import DB
 from .tiktok import normalize_username
-from .worker import Worker
+from .worker import Worker, avatar_path
 
 log = logging.getLogger("web")
 HERE = Path(__file__).parent
@@ -178,7 +178,12 @@ def accounts_ctx() -> dict:
     # Recording / live accounts first, paused ones last, otherwise alphabetical.
     accts = sorted(db.accounts(), key=lambda a: (
         a["username"] not in worker.recordings, not a["is_live"], not a["enabled"], a["username"]))
-    return {"accounts": accts, "recordings": recs, "busy": busy, "skipped": set(worker.skip_rooms)}
+    try:
+        avatars = {p.stem for p in config.AVATAR_DIR.glob("*.img")}
+    except OSError:
+        avatars = set()
+    return {"accounts": accts, "recordings": recs, "busy": busy, "skipped": set(worker.skip_rooms),
+            "avatars": avatars}
 
 
 @route("/")
@@ -260,8 +265,26 @@ async def delete(request: Request):
     username = request.path_params["username"]
     await worker.stop_recording(username)
     db.delete_account(username)
+    avatar_path(username).unlink(missing_ok=True)
     log.info("removed %s (files kept)", username)
     return back(f"/?msg=removed {username} (files kept)")
+
+
+_IMG_TYPES = ((b"\xff\xd8", "image/jpeg"), (b"\x89PNG", "image/png"), (b"GIF8", "image/gif"))
+
+
+@route("/avatar/{username}")
+async def avatar(request: Request):
+    username = normalize_username(request.path_params["username"])
+    try:
+        data = avatar_path(username).read_bytes() if username else b""
+    except OSError:
+        data = b""
+    if not data:
+        return Response(status_code=404)
+    kind = next((t for magic, t in _IMG_TYPES if data.startswith(magic)),
+                "image/webp" if data[8:12] == b"WEBP" else "application/octet-stream")
+    return Response(data, media_type=kind, headers={"Cache-Control": "private, max-age=3600"})
 
 
 @route("/settings")

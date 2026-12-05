@@ -29,13 +29,18 @@
     {% for a in accounts %}
     {% set b = busy.get(a.username, []) %}
     <tr class="{{ '' if a.enabled else 'off' }}">
-      <td>
+      <td><div class="acct">
+        {% if a.username in avatars %}<img class="avatar" src="/avatar/{{ a.username }}" alt="" width="36" height="36" loading="lazy">
+        {% else %}<span class="avatar blank">{{ a.username[0]|upper }}</span>{% endif %}
+        <div>
         <a href="https://www.tiktok.com/@{{ a.username }}" target="_blank" rel="noopener noreferrer"><b>@{{ a.username }}</b></a>
         {% if a.is_live %}<span class="live">LIVE</span>{% if a.username in skipped %} <span class="grey small">(stopped)</span>{% endif %}{% endif %}
         {% if not a.enabled %}<span class="grey small">(paused)</span>{% endif %}
         {% if a.nickname %}<div class="grey small">{{ a.nickname }}</div>{% endif %}
+        {% if a.needs_login %}<div class="grey small" title="Private account: its posts and stories are fetched with your cookies">private · uses login</div>{% endif %}
         {% if a.last_error %}<div class="err" title="{{ a.last_error }}">Error: {{ a.last_error[:90] }} ({{ a.error_at|ago }})</div>{% endif %}
-      </td>
+        </div>
+      </div></td>
       <td class="small">
         {% for field, label in [('do_posts', 'Posts'), ('do_stories', 'Stories'), ('do_lives', 'Lives')] %}
         <form method="post" action="/accounts/{{ a.username }}/toggle/{{ field }}" style="margin:0">
