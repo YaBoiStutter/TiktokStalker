@@ -41,3 +41,6 @@ docker compose up -d --build
 - **Disk space:** downloads pause automatically when free space drops below 5 GB. You can change this in Settings.
 
 It relies on TikTok's unofficial web endpoints, so expect the odd hiccup. Please only archive things you have a right to keep, and respect people's privacy.
+
+## AI Usage
+This was heavily created with Claude.

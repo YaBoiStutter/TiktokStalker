@@ -27,9 +27,6 @@
       <tr><td class="k"><label for="max_parallel">Downloads at once:</label></td>
           <td><input class="num" id="max_parallel" name="max_parallel" type="number" min="1" max="10" value="{{ s.max_parallel }}">
               <span class="help">Post and story downloads. Live recordings don't count.</span></td></tr>
-      <tr><td class="k"><label for="save_audio">Save audio files:</label></td>
-          <td><input id="save_audio" name="save_audio" type="checkbox" value="1" {{ 'checked' if s.save_audio == '1' }}>
-              <span class="help">Saves the soundtrack of photo slideshows and image stories as a separate audio file. Videos keep their sound either way.</span></td></tr>
       <tr><td class="k"><label for="min_free_gb">Pause when free space is below:</label></td>
           <td><input class="num" id="min_free_gb" name="min_free_gb" type="number" min="0" step="1" value="{{ s.min_free_gb }}"> GB
               <span class="help">Stops new downloads and recordings so the disk can't fill up. 0 = off.</span></td></tr>

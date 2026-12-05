@@ -23,6 +23,10 @@ class TikTokError(Exception):
     pass
 
 
+class UserNotFound(TikTokError):
+    pass
+
+
 def normalize_username(raw: str) -> str | None:
     s = raw.strip()
     m = re.search(r"tiktok\.com/@([A-Za-z0-9._]+)", s)
@@ -67,7 +71,8 @@ async def room_info(s: AsyncSession, username: str) -> dict:
     data = d.get("data") or {}
     user = data.get("user") or {}
     if d.get("message") == "user_not_found":
-        raise TikTokError("user not found - check the spelling of the username")
+        # Also returned for real accounts that have never gone live - callers fall back to user_detail().
+        raise UserNotFound("no live room")
     if d.get("statusCode", 0) != 0 or not user.get("id"):
         raise TikTokError(f"room info: {d.get('message') or d.get('statusCode')}")
     status = (data.get("liveRoom") or {}).get("status") or user.get("status")
@@ -77,6 +82,25 @@ async def room_info(s: AsyncSession, username: str) -> dict:
         "nickname": user.get("nickname"),
         "room_id": user.get("roomId"),
         "is_live": status == 2,
+    }
+
+
+async def user_detail(s: AsyncSession, username: str) -> dict:
+    """Look the user up from their profile page. Heavier than room_info, but works for everyone."""
+    r = await s.get(f"https://www.tiktok.com/@{username}")
+    m = re.search(r'<script[^>]+id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>(.*?)</script>', r.text, re.S)
+    if r.status_code != 200 or not m:
+        raise TikTokError(f"profile page HTTP {r.status_code} (blocked / rate-limited?)")
+    detail = json.loads(m.group(1)).get("__DEFAULT_SCOPE__", {}).get("webapp.user-detail") or {}
+    user = (detail.get("userInfo") or {}).get("user") or {}
+    if not user.get("id"):
+        raise UserNotFound("user not found - check the spelling of the username")
+    return {
+        "user_id": str(user["id"]),
+        "sec_uid": user.get("secUid"),
+        "nickname": user.get("nickname"),
+        "room_id": None,
+        "is_live": False,
     }
 
 
@@ -108,7 +132,7 @@ async def item_detail(s: AsyncSession, username: str, item_id: str) -> dict:
 
 
 _EXT = {"image/jpeg": "jpg", "image/webp": "webp", "image/png": "png", "image/heic": "heic",
-        "video/mp4": "mp4", "audio/mpeg": "mp3", "audio/mp4": "m4a"}
+        "video/mp4": "mp4"}
 
 
 async def fetch_to(s: AsyncSession, url: str, stem: Path, default_ext: str) -> Path:
@@ -135,7 +159,11 @@ def ytdlp_env() -> dict:
     return env
 
 
-NO_FORMATS_RE = re.compile(r"\[TikTok\] (\d+): No video formats found")
+# Photo slideshows have no video: older yt-dlp says "No video formats found"; newer ones offer the
+# soundtrack only, which our video-only format filter (VIDEO_ONLY) rejects as "Requested format is
+# not available". Either way, the caller downloads the images itself.
+NO_FORMATS_RE = re.compile(r"\[TikTok\] (\d+): (?:No video formats found|Requested format is not available)")
+VIDEO_ONLY = "b[vcodec!=none]/bv*+ba"
 
 
 def ytdlp_cmd(proxy: str = "") -> list[str]:

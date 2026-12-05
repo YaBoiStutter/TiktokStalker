@@ -264,7 +264,6 @@ async def save_settings(request: Request):
         except ValueError:
             pass
     db.set_setting("remux_lives", "1" if form.get("remux_lives") else "0")
-    db.set_setting("save_audio", "1" if form.get("save_audio") else "0")
     db.set_setting("proxy", str(form.get("proxy", "")).strip())
     if form.get("clear_cookies"):
         config.COOKIES_PATH.unlink(missing_ok=True)

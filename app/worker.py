@@ -235,7 +235,16 @@ class Worker:
         """Ensure we know the numeric user id / secUid (also returns live status)."""
         s = self.db.settings()
         async with tiktok.new_session(s["proxy"]) as sess:
-            info = await tiktok.room_info(sess, username)
+            try:
+                info = await tiktok.room_info(sess, username)
+            except tiktok.UserNotFound:
+                # The live API doesn't know accounts that have never gone live. That just means
+                # "not live" - but we still need their ids, so look them up once from the profile page.
+                a = self.db.account(username)
+                if a and a["user_id"]:
+                    return {"user_id": a["user_id"], "sec_uid": a["sec_uid"], "nickname": a["nickname"],
+                            "room_id": None, "is_live": False}
+                info = await tiktok.user_detail(sess, username)
         self.db.update_account(username, user_id=info["user_id"], sec_uid=info["sec_uid"],
                                nickname=info["nickname"])
         return info
@@ -267,7 +276,8 @@ class Worker:
         kept = 0
         try:
             rec.proc = await asyncio.create_subprocess_exec(
-                *tiktok.ytdlp_cmd(s["proxy"]), "--no-part", "-o", f"{rec.stem}.%(ext)s",
+                *tiktok.ytdlp_cmd(s["proxy"]), "--no-part", "-f", "b[vcodec!=?none]",  # never the audio-only stream
+                "-o", f"{rec.stem}.%(ext)s",
                 f"https://www.tiktok.com/@{u}/live",
                 env=tiktok.ytdlp_env(), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
                 start_new_session=True,  # own process group, so STOP reaches ffmpeg too
@@ -362,6 +372,7 @@ class Worker:
         before = {str(p) for p in posts_dir.iterdir()} if backfill else set()
         args = [
             "--download-archive", str(archive),
+            "-f", tiktok.VIDEO_ONLY,  # slideshows fail here and are saved as images instead
             "--print", "after_move:filepath",
             "-o", str(posts_dir / "%(upload_date)s_%(id)s.%(ext)s"),
         ]
@@ -456,12 +467,6 @@ class Worker:
             p = await tiktok.fetch_to(sess, urls[0], stem.with_name(f"{stem.name}_{i:02d}"), "jpg")
             log.info("[%s] saved %s", username, p.name)
             saved += 1
-        music = (it.get("music") or {}).get("playUrl")
-        if saved and music and self.db.settings().get("save_audio") == "1":
-            try:
-                await tiktok.fetch_to(sess, music, stem.with_name(f"{stem.name}_audio"), "mp3")
-            except Exception:
-                pass
         return saved
 
     # -- stories -----------------------------------------------------------
@@ -507,7 +512,7 @@ class Worker:
             return
         # Fall back to yt-dlp on the item's normal video URL
         code, saved, errors = await tiktok.run_ytdlp(
-            ["--print", "after_move:filepath", "-o", f"{stem}.%(ext)s",
+            ["--print", "after_move:filepath", "-f", tiktok.VIDEO_ONLY, "-o", f"{stem}.%(ext)s",
              f"https://www.tiktok.com/@{username}/video/{it['id']}"],
             username, proxy,
         )
