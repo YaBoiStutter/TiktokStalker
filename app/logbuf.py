@@ -8,7 +8,7 @@ from logging.handlers import RotatingFileHandler
 
 from . import config
 
-LOG_LINES: deque = deque(maxlen=1500)
+LOG_LINES: deque = deque(maxlen=1000)
 LOG_FILE = config.CONFIG_DIR / "logs" / "tiktokstalker.log"
 DATEFMT = "%Y-%m-%d %H:%M:%S"
 
@@ -46,7 +46,7 @@ def setup_logging() -> None:
     try:
         LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
         _preload()
-        fh = RotatingFileHandler(LOG_FILE, maxBytes=1_000_000, backupCount=3, encoding="utf-8")
+        fh = RotatingFileHandler(LOG_FILE, maxBytes=1_000_000, backupCount=1, encoding="utf-8")
         fh.setFormatter(fmt)
         root.addHandler(fh)
     except OSError as e:
@@ -61,3 +61,19 @@ def recent(n: int = 500) -> list[tuple[str, str, str]]:
     for ts, lvl, msg in list(LOG_LINES)[-n:]:
         out.append((time.strftime("%m-%d %H:%M:%S", time.localtime(ts)), lvl, msg))
     return list(reversed(out))
+
+
+def clear() -> None:
+    """Empty the Logs tab and delete the log files (the current one is truncated in place)."""
+    LOG_LINES.clear()
+    for h in logging.getLogger().handlers:
+        if isinstance(h, RotatingFileHandler):
+            h.acquire()
+            try:
+                if h.stream:
+                    h.stream.seek(0)
+                    h.stream.truncate()
+            finally:
+                h.release()
+    for old in LOG_FILE.parent.glob(LOG_FILE.name + ".*"):
+        old.unlink(missing_ok=True)

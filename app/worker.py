@@ -2,11 +2,12 @@
 
 One loop wakes every few seconds, works out which checks are due, and spawns them.
 Live checks are a single small HTTP request; posts/stories downloads share a
-concurrency limit; each live recording runs as its own yt-dlp process.
+concurrency limit; each live recording is a lone ffmpeg process.
 """
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import random
@@ -142,9 +143,18 @@ class Worker:
         return True
 
     async def _kill_recorder(self, rec: Recording) -> None:
-        """Ctrl+C the recorder's process group (yt-dlp + ffmpeg finalise the file), escalating if it hangs."""
+        """Ask ffmpeg to finish ('q' on stdin - it ignores signals while streaming), then escalate
+        through Ctrl+C / terminate / kill on the whole process group if it hangs."""
         proc = rec.proc
         assert proc
+        if proc.stdin:
+            try:
+                proc.stdin.write(b"q")
+                await proc.stdin.drain()
+                await asyncio.wait_for(proc.wait(), timeout=10)
+                return
+            except (asyncio.TimeoutError, BrokenPipeError, ConnectionResetError):
+                pass
         for sig, wait in ((signal.SIGINT, 15), (signal.SIGTERM, 10), (signal.SIGKILL, 0)):
             try:
                 os.killpg(proc.pid, sig)
@@ -158,6 +168,7 @@ class Worker:
 
     async def run(self) -> None:
         self._spawn(self._ytdlp_updater())
+        await self._cleanup_leftovers()  # before the first check, so no live download gets touched
         log.info("worker started")
         while True:
             try:
@@ -179,6 +190,39 @@ class Worker:
             await asyncio.sleep(0.5)
         for t in list(self.tasks):
             t.cancel()
+
+    async def _cleanup_leftovers(self) -> None:
+        """Runs once at startup, before anything is downloading: delete half-finished temp files
+        left by a crash or restart, and convert live recordings that never got finalised."""
+        junk_suffixes = (".part", ".ytdl", ".remux.mp4")
+
+        def scan():
+            junk, orphans = [], []
+            for root, _dirs, files in os.walk(config.DOWNLOAD_DIR):
+                for name in files:
+                    p = Path(root, name)
+                    if name.endswith(junk_suffixes) or ".part-Frag" in name or name == ".backfill-archive.txt":
+                        junk.append(p)
+                    elif p.parent.name == "lives" and p.suffix in (".ts", ".flv"):
+                        orphans.append(p)
+            for p in junk:
+                p.unlink(missing_ok=True)
+            return junk, orphans
+
+        try:
+            junk, orphans = await asyncio.to_thread(scan)
+        except Exception:
+            log.exception("startup cleanup failed")
+            return
+        if junk:
+            log.info("cleanup: removed %d leftover temp file(s)", len(junk))
+        if orphans and self.db.settings().get("remux_lives") == "1":
+            log.info("cleanup: converting %d unfinished live recording(s)", len(orphans))
+
+            async def convert():
+                for p in orphans:
+                    await self._finalise(p, True)
+            self._spawn(convert())
 
     # ---------------------------------------------------------- internal --
     def _spawn(self, coro) -> None:
@@ -275,19 +319,21 @@ class Worker:
         s = self.db.settings()
         kept = 0
         try:
+            cmd = await self._recorder_cmd(rec, s["proxy"])
+            if not cmd:
+                return
             rec.proc = await asyncio.create_subprocess_exec(
-                *tiktok.ytdlp_cmd(s["proxy"]), "--no-part", "-f", "b[vcodec!=?none]",  # never the audio-only stream
-                "-o", f"{rec.stem}.%(ext)s",
-                f"https://www.tiktok.com/@{u}/live",
-                env=tiktok.ytdlp_env(), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+                *cmd, env=tiktok.ytdlp_env(),
+                stdin=asyncio.subprocess.PIPE if cmd[0] != sys.executable else asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
                 start_new_session=True,  # own process group, so STOP reaches ffmpeg too
                 preexec_fn=_default_signals,
             )
             assert rec.proc.stdout
             async for raw in rec.proc.stdout:
                 line = raw.decode(errors="replace").strip()
-                if line.startswith("ERROR"):
-                    log.warning("[%s] live: %s", u, line)
+                if line.startswith("ERROR") or (line and cmd[0] != sys.executable):
+                    log.warning("[%s] live: %s", u, line[:300])
             code = await rec.proc.wait()
             log.info("[%s] recording ended (exit %s, %.0f min, %.1f MB)", u, code,
                      (time.time() - rec.started) / 60, rec.size() / 1e6)
@@ -311,6 +357,41 @@ class Worker:
                     nxt = _next(_f(s, "live_interval", 0.5))
                 self.db.update_account(u, next_live=nxt)
             self.poke()
+
+    async def _recorder_cmd(self, rec: Recording, proxy: str) -> list[str] | None:
+        """Ask yt-dlp for the live stream's URL (a few seconds), then record it with ffmpeg alone.
+
+        Keeping yt-dlp running for the whole live would cost ~55 MB of RAM per recording just to
+        babysit ffmpeg. SOCKS proxies aren't supported by ffmpeg, so those keep the old way.
+        """
+        url_tpl = f"https://www.tiktok.com/@{rec.username}/live"
+        fmt = ["-f", "b[vcodec!=?none]"]  # never the audio-only stream
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg or (proxy and not proxy.startswith("http")):
+            return [*tiktok.ytdlp_cmd(proxy), "--no-part", *fmt, "-o", f"{rec.stem}.%(ext)s", url_tpl]
+        code, out, errors = await tiktok.run_ytdlp(
+            [*fmt, "--print", "%(url)s", "--print", "%(http_headers)j", url_tpl], rec.username, proxy,
+            raw=True)
+        if code != 0 or len(out) < 2 or not out[-2].startswith("http"):
+            log.warning("[%s] live: could not get the stream URL: %s", rec.username,
+                        (errors[-1] if errors else f"yt-dlp exit {code}")[:300])
+            return None
+        stream, headers = out[-2], json.loads(out[-1] or "{}")
+        cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]  # no -nostdin: STOP sends 'q'
+
+        if headers.get("User-Agent"):
+            cmd += ["-user_agent", headers["User-Agent"]]
+        extra = "".join(f"{k}: {v}\r\n" for k, v in headers.items() if k != "User-Agent")
+        if extra:
+            cmd += ["-headers", extra]
+        if proxy:
+            cmd += ["-http_proxy", proxy]
+        if ".m3u8" not in stream:
+            cmd += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
+        # Give up if the CDN goes silent for 30 s (stream ended without closing the connection).
+        cmd += ["-rw_timeout", "30000000", "-i", stream, "-map", "0:v?", "-map", "0:a?", "-c", "copy",
+                "-f", "mpegts", f"{rec.stem}.ts"]
+        return cmd
 
     async def _finalise(self, src: Path, remux: bool) -> None:
         """yt-dlp records lives as MPEG-TS/FLV (crash-safe). If it was interrupted before its own

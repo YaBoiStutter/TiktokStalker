@@ -9,11 +9,14 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Form, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
+from starlette.applications import Starlette
+from starlette.middleware import Middleware
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
+from starlette.templating import Jinja2Templates
 
 from . import config, logbuf
 from .db import DB
@@ -34,15 +37,13 @@ worker = Worker(db)
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(app):
     task = asyncio.create_task(worker.run())
     yield
     await worker.shutdown()
     task.cancel()
 
 
-app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 templates = Jinja2Templates(directory=HERE / "templates")
 
 
@@ -107,35 +108,50 @@ def back(to: str = "/") -> RedirectResponse:
     return RedirectResponse(to, status_code=303)
 
 
-@app.middleware("http")
-async def require_login(request: Request, call_next):
-    path = request.url.path
-    if path.startswith("/static") or path in ("/login", "/healthz") or authed(request):
-        return await call_next(request)
-    if path.startswith("/api") or path.startswith("/partials"):
-        return JSONResponse({"error": "auth"}, status_code=401)
-    return back("/login")
+class RequireLogin:
+    """Plain ASGI middleware: everything except the login page, static files and /healthz needs a session."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            path = scope["path"]
+            if not (path.startswith("/static") or path in ("/login", "/healthz")
+                    or scope.get("session", {}).get("ok") is True):
+                if path.startswith("/partials"):
+                    resp = JSONResponse({"error": "auth"}, status_code=401)
+                else:
+                    resp = back("/login")
+                return await resp(scope, receive, send)
+        await self.app(scope, receive, send)
 
 
-# Added after require_login so it is the outer layer and request.session exists inside it.
-app.add_middleware(SessionMiddleware, secret_key=config.secret_key(), session_cookie="tts_session",
-                   max_age=30 * 24 * 3600, same_site="lax")
+ROUTES: list = []
+
+
+def route(path: str, method: str = "GET"):
+    def deco(fn):
+        ROUTES.append(Route(path, fn, methods=[method]))
+        return fn
+    return deco
 
 
 # -------------------------------------------------------------- routes ----
 
-@app.get("/healthz")
-async def healthz():
-    return {"ok": True}
+@route("/healthz")
+async def healthz(request: Request):
+    return JSONResponse({"ok": True})
 
 
-@app.get("/login", response_class=HTMLResponse)
+@route("/login")
 async def login_form(request: Request):
     return page(request, "login.html", error=None)
 
 
-@app.post("/login")
-async def login(request: Request, password: str = Form("")):
+@route("/login", "POST")
+async def login(request: Request):
+    password = str((await request.form()).get("password", ""))
     if hmac.compare_digest(password.encode(), PASSWORD.encode()):
         request.session["ok"] = True
         return back("/")
@@ -144,7 +160,7 @@ async def login(request: Request, password: str = Form("")):
     return page(request, "login.html", error="ACCESS DENIED")
 
 
-@app.post("/logout")
+@route("/logout", "POST")
 async def logout(request: Request):
     request.session.clear()
     return back("/login")
@@ -165,23 +181,24 @@ def accounts_ctx() -> dict:
     return {"accounts": accts, "recordings": recs, "busy": busy, "skipped": set(worker.skip_rooms)}
 
 
-@app.get("/", response_class=HTMLResponse)
+@route("/")
 async def index(request: Request):
     return page(request, "index.html", msg=request.query_params.get("msg"), **accounts_ctx())
 
 
-@app.get("/partials/accounts", response_class=HTMLResponse)
+@route("/partials/accounts")
 async def accounts_partial(request: Request):
     return page(request, "_accounts.html", **accounts_ctx())
 
 
-@app.get("/partials/status", response_class=HTMLResponse)
+@route("/partials/status")
 async def status_partial(request: Request):
     return page(request, "_status.html")
 
 
-@app.post("/accounts/add")
-async def add_accounts(usernames: str = Form("")):
+@route("/accounts/add", "POST")
+async def add_accounts(request: Request):
+    usernames = str((await request.form()).get("usernames", ""))
     added, bad = [], []
     for raw in usernames.replace(",", "\n").split():
         u = normalize_username(raw)
@@ -199,8 +216,9 @@ async def add_accounts(usernames: str = Form("")):
 TOGGLES = {"enabled", "do_posts", "do_stories", "do_lives"}
 
 
-@app.post("/accounts/{username}/toggle/{field}")
-async def toggle(username: str, field: str):
+@route("/accounts/{username}/toggle/{field}", "POST")
+async def toggle(request: Request):
+    username, field = request.path_params["username"], request.path_params["field"]
     a = db.account(username)
     if a and field in TOGGLES:
         db.update_account(username, **{field: 0 if a[field] else 1})
@@ -210,15 +228,17 @@ async def toggle(username: str, field: str):
     return back()
 
 
-@app.post("/accounts/{username}/check")
-async def check(username: str):
+@route("/accounts/{username}/check", "POST")
+async def check(request: Request):
+    username = request.path_params["username"]
     if db.account(username):
         worker.check_now(username)
     return back()
 
 
-@app.post("/accounts/{username}/backfill")
-async def backfill(username: str):
+@route("/accounts/{username}/backfill", "POST")
+async def backfill(request: Request):
+    username = request.path_params["username"]
     if not db.account(username):
         return back()
     n = db.settings()["initial_posts"]
@@ -228,21 +248,23 @@ async def backfill(username: str):
     return back(f"/?msg=@{username} is already checking posts. Try again in a moment.")
 
 
-@app.post("/accounts/{username}/stop")
-async def stop(username: str):
+@route("/accounts/{username}/stop", "POST")
+async def stop(request: Request):
+    username = request.path_params["username"]
     await worker.stop_recording(username)
     return back()
 
 
-@app.post("/accounts/{username}/delete")
-async def delete(username: str):
+@route("/accounts/{username}/delete", "POST")
+async def delete(request: Request):
+    username = request.path_params["username"]
     await worker.stop_recording(username)
     db.delete_account(username)
     log.info("removed %s (files kept)", username)
     return back(f"/?msg=removed {username} (files kept)")
 
 
-@app.get("/settings", response_class=HTMLResponse)
+@route("/settings")
 async def settings_form(request: Request):
     cookies = config.COOKIES_PATH.read_text() if config.COOKIES_PATH.exists() else ""
     return page(request, "settings.html", s=db.settings(), has_cookies=bool(cookies.strip()),
@@ -254,7 +276,7 @@ NUMERIC = {"posts_interval": (5, 10080), "stories_interval": (5, 10080), "live_i
            "min_free_gb": (0, 100000)}
 
 
-@app.post("/settings")
+@route("/settings", "POST")
 async def save_settings(request: Request):
     form = await request.form()
     for key, (lo, hi) in NUMERIC.items():
@@ -280,6 +302,25 @@ async def save_settings(request: Request):
     return back("/settings?saved=1")
 
 
-@app.get("/logs", response_class=HTMLResponse)
+@route("/logs")
 async def logs(request: Request):
     return page(request, "logs.html", lines=logbuf.recent(600))
+
+
+@route("/logs/clear", "POST")
+async def clear_logs(request: Request):
+    logbuf.clear()
+    log.info("logs cleared")
+    return back("/logs")
+
+
+app = Starlette(
+    routes=ROUTES + [Mount("/static", StaticFiles(directory=HERE / "static"), name="static")],
+    middleware=[
+        # Listed outermost first: the session must be decoded before RequireLogin looks at it.
+        Middleware(SessionMiddleware, secret_key=config.secret_key(), session_cookie="tts_session",
+                   max_age=30 * 24 * 3600, same_site="lax"),
+        Middleware(RequireLogin),
+    ],
+    lifespan=lifespan,
+)

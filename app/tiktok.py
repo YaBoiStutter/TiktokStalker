@@ -185,10 +185,12 @@ async def ytdlp_version() -> str:
     return out.decode().strip() or "?"
 
 
-async def run_ytdlp(args: list[str], tag: str, proxy: str = "") -> tuple[int, list[str], list[str]]:
+async def run_ytdlp(args: list[str], tag: str, proxy: str = "", raw: bool = False
+                    ) -> tuple[int, list[str], list[str]]:
     """Run yt-dlp, return (exit code, saved file paths, error lines).
 
     Callers pass `--print after_move:filepath` so every finished file is echoed on stdout.
+    With raw=True every other stdout line is returned instead of saved files.
     """
     proc = await asyncio.create_subprocess_exec(
         *ytdlp_cmd(proxy), *args, env=ytdlp_env(),
@@ -207,6 +209,8 @@ async def run_ytdlp(args: list[str], tag: str, proxy: str = "") -> tuple[int, li
                 log.warning("[%s] %s", tag, line[:300])
         elif line.startswith("WARNING"):
             log.debug("[%s] %s", tag, line)
+        elif raw:
+            saved.append(line)
         elif os.path.isfile(line) and os.path.realpath(line).startswith(root):
             saved.append(line)
             log.info("[%s] saved %s", tag, os.path.basename(line))

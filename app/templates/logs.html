@@ -1,5 +1,9 @@
 {% extends "base.html" %}
 {% block body %}
 <h2>Log (newest first) &nbsp;<a href="/logs" style="color:#fff;font-weight:normal">refresh</a></h2>
+<form method="post" action="/logs/clear" class="logtools" onsubmit="return confirm('Clear all logs?')">
+  <span class="help">Logs are capped at about 2 MB and old lines roll off on their own.</span>
+  <button>Clear logs</button>
+</form>
 <div class="logs">{% for t, lvl, msg in lines %}<div class="{{ lvl }}"><span class="t">{{ t }}</span> {{ msg }}</div>{% else %}<span class="grey">Nothing logged yet.</span>{% endfor %}</div>
 {% endblock %}
