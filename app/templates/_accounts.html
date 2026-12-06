@@ -56,14 +56,17 @@
       <td class="small">
         {% for field, label in [('do_posts', 'Posts'), ('do_stories', 'Stories'), ('do_lives', 'Lives')] %}
         <form method="post" action="/accounts/{{ a.username }}/toggle/{{ field }}" style="margin:0">
-          <label><input type="checkbox" {{ 'checked' if a[field] }} onchange="this.form.submit()"> {{ label }}</label>
+          <label class="{{ '' if a[field] else 'opt-off' }}"><input type="checkbox" {{ 'checked' if a[field] }} onchange="this.form.submit()"> <span>{{ label }}</span></label>
         </form>
         {% endfor %}
       </td>
       <td class="small" style="white-space:nowrap">
-        Posts: {{ 'checking&hellip;'|safe if 'posts' in b else a.last_posts|ago }}<br>
-        Stories: {{ 'checking&hellip;'|safe if 'stories' in b else a.last_stories|ago }}<br>
-        Live: {{ a.last_live|ago }}
+        {% for field, kind, label, last in [('do_posts', 'posts', 'Posts', a.last_posts),
+                                             ('do_stories', 'stories', 'Stories', a.last_stories),
+                                             ('do_lives', 'live', 'Live', a.last_live)] %}
+        {% if a[field] %}{{ label }}: {{ 'checking&hellip;'|safe if kind in b else last|ago }}
+        {% else %}<span class="opt-disabled">{{ label }}: DISABLED</span>{% endif %}{{ '<br>'|safe if not loop.last }}
+        {% endfor %}
       </td>
       <td class="small" style="white-space:nowrap">
         {{ a.n_posts }} posts<br>{{ a.n_stories }} stories<br>{{ a.n_lives }} lives

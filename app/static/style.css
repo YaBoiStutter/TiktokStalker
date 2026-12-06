@@ -216,3 +216,7 @@ table.raw td, table.raw th { white-space: nowrap; }
 .pager b { border: 1px solid #2c2c5a; background: #5a5a8c; color: #fff; }
 .pager .count { margin-left: auto; color: #666; }
 td.small label { white-space: nowrap; }
+
+/* switched-off download options */
+label.opt-off span { color: #c00; text-decoration: line-through; }
+.opt-disabled { color: #c00; }
