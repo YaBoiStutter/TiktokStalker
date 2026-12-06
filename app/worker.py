@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import random
+import re
 import shutil
 import signal
 import sys
@@ -63,10 +64,15 @@ def avatar_path(username: str) -> Path:
     return config.AVATAR_DIR / f"{username}.img"
 
 
-def dir_size(path: Path) -> int:
-    """Total size of the files under path (no symlinks followed, temp files skipped)."""
-    total = 0
-    stack = [path]
+_ITEM_RE = re.compile(r"^(\d{8})_(\d+)")           # posts/stories: <upload date>_<id>[_NN].ext
+_LIVE_RE = re.compile(r"_(\d{8})_\d{6}(?:\.|$)")    # lives: <user>_<date>_<time>.ext
+
+
+def scan_user(username: str) -> list[tuple]:
+    """Index one account folder: (path, username, kind, item, posted, bytes, mtime) per file.
+    mtime is when we downloaded it (downloads don't keep TikTok's timestamps)."""
+    rows = []
+    stack = [config.DOWNLOAD_DIR / username]
     while stack:
         try:
             with os.scandir(stack.pop()) as it:
@@ -74,13 +80,26 @@ def dir_size(path: Path) -> int:
                     try:
                         if e.is_dir(follow_symlinks=False):
                             stack.append(Path(e.path))
-                        elif e.is_file(follow_symlinks=False) and not e.name.endswith(".part"):
-                            total += e.stat(follow_symlinks=False).st_size
+                            continue
+                        if e.name.startswith(".") or e.name.endswith(".part") \
+                                or not e.is_file(follow_symlinks=False):
+                            continue
+                        st = e.stat(follow_symlinks=False)
                     except OSError:
-                        pass
+                        continue
+                    rel = os.path.relpath(e.path, config.DOWNLOAD_DIR)
+                    parts = rel.split(os.sep)
+                    kind = parts[1] if len(parts) == 3 and parts[1] in ("posts", "stories", "lives") else "other"
+                    item = posted = None
+                    if m := _ITEM_RE.match(e.name):
+                        posted, item = m.group(1), m.group(2)
+                    elif kind == "lives":
+                        item = e.name.rsplit(".", 1)[0]
+                        posted = (m.group(1) if (m := _LIVE_RE.search(e.name)) else None)
+                    rows.append((rel, username, kind, item, posted, st.st_size, st.st_mtime))
         except OSError:
             pass
-    return total
+    return rows
 
 
 def user_dir(username: str, kind: str) -> Path:
@@ -135,6 +154,7 @@ class Worker:
         self.live_fail: dict[str, str] = {}  # username -> live room we couldn't record (log it once)
         self.avatar_tried: dict[str, float] = {}  # username -> last profile picture download attempt
         self.total_bytes: int | None = None  # whole downloads folder; None until the first count
+        self.counted_at: float | None = None
         self.fails: dict[tuple[str, str], int] = {}  # consecutive failures per (username, kind)
         self.busy: set[tuple[str, str]] = set()
         self.tasks: set[asyncio.Task] = set()
@@ -263,24 +283,31 @@ class Worker:
             await asyncio.sleep(24 * 3600)
 
     async def _count_all(self) -> None:
-        def scan() -> dict[str, int]:
-            sizes = {}
+        def scan() -> list[tuple]:
+            rows = []
             try:
                 with os.scandir(config.DOWNLOAD_DIR) as it:
-                    for e in it:
-                        if e.is_dir(follow_symlinks=False):
-                            sizes[e.name] = dir_size(Path(e.path))
+                    users = [e.name for e in it if e.is_dir(follow_symlinks=False) and not e.name.startswith(".")]
             except OSError:
-                pass
-            return sizes
-        sizes = await asyncio.to_thread(scan)
+                return rows
+            for u in users:
+                rows += scan_user(u)
+            return rows
+        rows = await asyncio.to_thread(scan)
+        self.db.replace_files(rows)
+        sizes: dict[str, int] = {}
+        for r in rows:
+            sizes[r[1]] = sizes.get(r[1], 0) + r[5]
         for a in self.db.accounts():
             self.db.update_account(a["username"], bytes=sizes.get(a["username"], 0))
         self.total_bytes = sum(sizes.values())
+        self.counted_at = time.time()
 
     async def _measure(self, username: str) -> None:
-        """Re-measure one account's folder after it saved something."""
-        size = await asyncio.to_thread(dir_size, config.DOWNLOAD_DIR / username)
+        """Re-index one account's folder after it saved something."""
+        rows = await asyncio.to_thread(scan_user, username)
+        self.db.replace_files(rows, username)
+        size = sum(r[5] for r in rows)
         a = self.db.account(username)
         if a:
             if self.total_bytes is not None:

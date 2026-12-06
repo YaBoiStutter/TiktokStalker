@@ -10,6 +10,7 @@ import time
 import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlparse
 
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -20,7 +21,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
-from . import config, logbuf
+from . import config, logbuf, stats
 from .db import DB
 from .tiktok import normalize_username
 from .worker import Worker, avatar_path
@@ -121,6 +122,14 @@ def back(to: str = "/") -> RedirectResponse:
     return RedirectResponse(to, status_code=303)
 
 
+def home(request: Request, msg: str | None = None) -> RedirectResponse:
+    """Back to the accounts list, on the page the button was pressed from."""
+    ref = urlparse(request.headers.get("referer") or "")
+    page_no = (parse_qs(ref.query).get("page") or [""])[0] if ref.path == "/" else ""
+    q = {k: v for k, v in (("page", page_no if page_no.isdigit() and page_no != "1" else ""), ("msg", msg)) if v}
+    return back("/" + ("?" + urlencode(q) if q else ""))
+
+
 class RequireLogin:
     """Plain ASGI middleware: everything except the login page, static files and /healthz needs a session."""
 
@@ -179,7 +188,7 @@ async def logout(request: Request):
     return back("/login")
 
 
-def accounts_ctx() -> dict:
+def accounts_ctx(request: Request) -> dict:
     now = time.time()
     recs = [
         {"username": r.username, "elapsed": now - r.started, "mb": r.size() / 1e6, "stopping": r.stopping}
@@ -192,21 +201,33 @@ def accounts_ctx() -> dict:
     accts = sorted(db.accounts(), key=lambda a: (
         a["username"] not in worker.recordings, not a["is_live"], not a["enabled"], a["username"]))
     try:
+        per = max(5, int(float(db.settings().get("per_page") or 25)))
+    except ValueError:
+        per = 25
+    pages = max(1, -(-len(accts) // per))
+    try:
+        page_no = min(pages, max(1, int(request.query_params.get("page", "1"))))
+    except ValueError:
+        page_no = 1
+    total = len(accts)
+    accts = accts[(page_no - 1) * per: page_no * per]
+    try:
         avatars = {p.stem for p in config.AVATAR_DIR.glob("*.img")}
     except OSError:
         avatars = set()
     return {"accounts": accts, "recordings": recs, "busy": busy, "skipped": set(worker.skip_rooms),
-            "avatars": avatars}
+            "avatars": avatars, "page": page_no, "pages": pages, "n_accounts": total,
+            "first": (page_no - 1) * per + 1, "last": (page_no - 1) * per + len(accts)}
 
 
 @route("/")
 async def index(request: Request):
-    return page(request, "index.html", msg=request.query_params.get("msg"), **accounts_ctx())
+    return page(request, "index.html", msg=request.query_params.get("msg"), **accounts_ctx(request))
 
 
 @route("/partials/accounts")
 async def accounts_partial(request: Request):
-    return page(request, "_accounts.html", **accounts_ctx())
+    return page(request, "_accounts.html", **accounts_ctx(request))
 
 
 @route("/partials/status")
@@ -228,7 +249,7 @@ async def add_accounts(request: Request):
         log.info("added %s", ", ".join(added))
         worker.poke()
     msg = f"added {len(added)}" + (f"; ignored invalid: {' '.join(bad)[:80]}" if bad else "")
-    return back(f"/?msg={msg}")
+    return home(request, msg)
 
 
 TOGGLES = {"enabled", "do_posts", "do_stories", "do_lives"}
@@ -243,7 +264,7 @@ async def toggle(request: Request):
         if field in ("enabled", "do_lives") and a[field]:
             await worker.stop_recording(username)
         worker.poke()
-    return back()
+    return home(request)
 
 
 @route("/accounts/{username}/check", "POST")
@@ -251,26 +272,26 @@ async def check(request: Request):
     username = request.path_params["username"]
     if db.account(username):
         worker.check_now(username)
-    return back()
+    return home(request)
 
 
 @route("/accounts/{username}/backfill", "POST")
 async def backfill(request: Request):
     username = request.path_params["username"]
     if not db.account(username):
-        return back()
+        return home(request)
     n = db.settings()["initial_posts"]
     what = "all posts" if n == "0" else f"the latest {n} posts"
     if worker.backfill(username):
-        return back(f"/?msg=Backfilling {what} for @{username}. Already-saved posts are skipped.")
-    return back(f"/?msg=@{username} is already checking posts. Try again in a moment.")
+        return home(request, f"Backfilling {what} for @{username}. Already-saved posts are skipped.")
+    return home(request, f"@{username} is already checking posts. Try again in a moment.")
 
 
 @route("/accounts/{username}/stop", "POST")
 async def stop(request: Request):
     username = request.path_params["username"]
     await worker.stop_recording(username)
-    return back()
+    return home(request)
 
 
 @route("/accounts/{username}/delete", "POST")
@@ -280,7 +301,7 @@ async def delete(request: Request):
     db.delete_account(username)
     avatar_path(username).unlink(missing_ok=True)
     log.info("removed %s (files kept)", username)
-    return back(f"/?msg=removed {username} (files kept)")
+    return home(request, f"removed {username} (files kept)")
 
 
 _IMG_TYPES = ((b"\xff\xd8", "image/jpeg"), (b"\x89PNG", "image/png"), (b"GIF8", "image/gif"))
@@ -309,7 +330,7 @@ async def settings_form(request: Request):
 
 NUMERIC = {"posts_interval": (5, 10080), "stories_interval": (5, 10080), "live_interval": (0.5, 1440),
            "initial_posts": (0, 100000), "recent_window": (1, 1000), "max_parallel": (1, 10),
-           "min_free_gb": (0, 100000)}
+           "min_free_gb": (0, 100000), "per_page": (5, 500)}
 
 
 @route("/settings", "POST")
@@ -379,6 +400,11 @@ async def export_backup(request: Request):
         z.writestr("RESTORE.txt", RESTORE_TXT.format(when=time.strftime("%Y-%m-%d %H:%M")))
     log.info("backup exported%s", " (with cookies)" if request.query_params.get("cookies") else "")
     return _download(buf.getvalue(), f"tiktokstalker-backup-{stamp}.zip", "application/zip")
+
+
+@route("/stats")
+async def stats_page(request: Request):
+    return page(request, "stats.html", **stats.build(db, worker))
 
 
 @route("/logs")

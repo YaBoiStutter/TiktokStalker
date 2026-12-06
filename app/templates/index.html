@@ -26,7 +26,9 @@ async function swap(id, url) {
 }
 setInterval(() => {
   if (document.hidden) return;
-  swap("accounts", "/partials/accounts").catch(() => {});
+  // stay on the page being viewed
+  const page = new URLSearchParams(location.search).get("page") || "1";
+  swap("accounts", "/partials/accounts?page=" + encodeURIComponent(page)).catch(() => {});
   swap("status", "/partials/status").catch(() => {});
 }, 10000);
 </script>

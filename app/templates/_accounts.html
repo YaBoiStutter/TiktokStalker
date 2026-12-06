@@ -18,8 +18,20 @@
 </div>
 {% endif %}
 
-<h2>Accounts ({{ accounts|length }})</h2>
+<h2>Accounts ({{ n_accounts }})</h2>
 <div class="section">
+{% if pages > 1 %}
+<div class="pager">
+  {% if page > 1 %}<a href="/?page={{ page - 1 }}">&laquo; Prev</a>{% endif %}
+  {% for p in range(1, pages + 1) %}
+    {% if p == page %}<b>{{ p }}</b>
+    {% elif p == 1 or p == pages or (p - page)|abs <= 2 %}<a href="/?page={{ p }}">{{ p }}</a>
+    {% elif (p - page)|abs == 3 %}<span class="gap">&hellip;</span>{% endif %}
+  {% endfor %}
+  {% if page < pages %}<a href="/?page={{ page + 1 }}">Next &raquo;</a>{% endif %}
+  <span class="count">{{ first }}&ndash;{{ last }} of {{ n_accounts }}</span>
+</div>
+{% endif %}
 {% if not accounts %}
   <p class="grey" style="margin:4px">No accounts yet. Add one above.</p>
 {% else %}
@@ -67,5 +79,17 @@
     {% endfor %}
     </tbody>
   </table>
+{% endif %}
+{% if pages > 1 %}
+<div class="pager">
+  {% if page > 1 %}<a href="/?page={{ page - 1 }}">&laquo; Prev</a>{% endif %}
+  {% for p in range(1, pages + 1) %}
+    {% if p == page %}<b>{{ p }}</b>
+    {% elif p == 1 or p == pages or (p - page)|abs <= 2 %}<a href="/?page={{ p }}">{{ p }}</a>
+    {% elif (p - page)|abs == 3 %}<span class="gap">&hellip;</span>{% endif %}
+  {% endfor %}
+  {% if page < pages %}<a href="/?page={{ page + 1 }}">Next &raquo;</a>{% endif %}
+  <span class="count">{{ first }}&ndash;{{ last }} of {{ n_accounts }}</span>
+</div>
 {% endif %}
 </div>

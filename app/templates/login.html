@@ -2,7 +2,7 @@
 {% block title %}Log in - TikTok Stalker{% endblock %}
 {% block page %}
 <div class="box login">
-  <div class="top"><h1>TikTok Stalker</h1></div>
+  <div class="top"><h1>TikTok <span class="rainbow" aria-label="Stalker">{% for ch in "Stalker" %}<span style="--i:{{ loop.index0 }}" aria-hidden="true">{{ ch }}</span>{% endfor %}</span></h1></div>
   <div class="content">
     <form method="post" action="/login">
       <table class="kv">

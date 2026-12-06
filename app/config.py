@@ -25,6 +25,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "recent_window": "30",      # newest N posts scanned on each later check
     "max_parallel": "2",        # simultaneous post/story download jobs (lives don't count)
     "remux_lives": "1",         # convert finished .flv recordings to .mp4
+    "per_page": "25",           # accounts per page in the web UI
     "min_free_gb": "5",         # pause downloads/recordings below this much free space (0 = off)
     "proxy": "",                # optional http/socks proxy for everything
 }

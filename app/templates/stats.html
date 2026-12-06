@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+{% block title %}Stats - TikTok Stalker{% endblock %}
+
+{% macro legend(items) -%}
+<div class="legend">{% for k, label, color in items %}<span><i style="background:{{ color }}"></i>{{ label }}</span>{% endfor %}</div>
+{%- endmacro %}
+
+{% macro yaxis(c) -%}
+{% for g in c.grid %}
+<line x1="{{ c.x0 }}" x2="{{ c.x1 }}" y1="{{ g.y }}" y2="{{ g.y }}" class="{{ 'base' if loop.first else 'grid' }}"/>
+<text x="{{ c.x0 - 6 }}" y="{{ g.y + 3 }}" class="ax" text-anchor="end">{{ g.label }}</text>
+{% endfor %}
+{% for l in c.xlabels %}<text x="{{ l.x }}" y="{{ c.base + 15 }}" class="ax" text-anchor="middle">{{ l.label }}</text>{% endfor %}
+{%- endmacro %}
+
+{% block body %}
+{% if counting %}<div class="msg">Still counting your files - refresh in a moment for the full picture.</div>{% endif %}
+
+<h2>Overview</h2>
+<div class="section">
+  <div class="tiles">
+    {% for label, value in tiles %}<div class="tile"><div class="tl">{{ label }}</div><div class="tv">{{ value }}</div></div>{% endfor %}
+  </div>
+  {% if not split.empty %}
+  <div class="seg" role="img" aria-label="Space by type: {% for s in split.segs %}{{ s.label }} {{ s.size }}{{ ', ' if not loop.last }}{% endfor %}">
+    {% for s in split.segs %}<span class="hit-h" style="width:{{ s.pct }}%;background:{{ s.fill }}" data-tip="{{ s.label }}: {{ s.size }} ({{ '%.0f' % s.pct }}%)"></span>{% endfor %}
+  </div>
+  <div class="legend">{% for s in split.legend %}<span><i style="background:{{ s.fill }}"></i>{{ s.label }} <b>{{ s.size }}</b> <span class="grey">{{ s.pct }}</span></span>{% endfor %}</div>
+  {% endif %}
+</div>
+
+<h2>Downloaded per day <span class="sub">last 30 days &middot; {{ daily.total }} items</span></h2>
+<div class="section">
+  {% if daily.empty %}<p class="grey">Nothing downloaded in the last 30 days.</p>{% else %}
+  {{ legend(kinds) }}
+  <svg class="chart" viewBox="0 0 {{ daily.w }} {{ daily.h }}" role="img" aria-label="Items downloaded per day for the last 30 days, by type">
+    {{ yaxis(daily) }}
+    {% for s in daily.shapes %}<path d="{{ s.d }}" fill="{{ s.fill }}"/>{% endfor %}
+    {% for h in daily.hits %}<rect class="hit" x="{{ h.x }}" y="{{ h.y }}" width="{{ h.w }}" height="{{ h.h }}" data-tip="{{ h.tip }}"/>{% endfor %}
+  </svg>
+  <details class="tbl"><summary>Show as table</summary>
+    <table class="grid"><tr><th>Day</th>{% for k, label, c in kinds %}<th>{{ label }}</th>{% endfor %}<th>Size</th></tr>
+    {% for r in daily.rows %}<tr><td>{{ r.day }}</td>{% for k, label, c in kinds %}<td class="n">{{ r[k] }}</td>{% endfor %}<td class="n">{{ r.size }}</td></tr>{% endfor %}
+    </table></details>
+  {% endif %}
+</div>
+
+<h2>Space used over time <span class="sub">files still on disk, by the day they were downloaded</span></h2>
+<div class="section">
+  {% if growth.empty %}<p class="grey">Nothing downloaded yet.</p>{% else %}
+  <svg class="chart" viewBox="0 0 {{ growth.w }} {{ growth.h }}" role="img" aria-label="Space used over time, now {{ growth.end.label }}">
+    {{ yaxis(growth) }}
+    <path d="{{ growth.area }}" fill="#3b55c4" fill-opacity=".1"/>
+    <path d="{{ growth.line }}" fill="none" stroke="#3b55c4" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="{{ growth.end.x }}" cy="{{ growth.end.y }}" r="4" fill="#3b55c4" stroke="#fff" stroke-width="2"/>
+    <text x="{{ growth.end.x + 8 }}" y="{{ growth.end.y + 4 }}" class="val">{{ growth.end.label }}</text>
+    <line class="xhair" x1="0" x2="0" y1="14" y2="{{ growth.base }}"/>
+    <circle class="xdot" r="4" cx="-20" cy="-20"/>
+    {% for h in growth.hits %}<rect class="hit xh" x="{{ h.x }}" y="{{ h.y }}" width="{{ h.w }}" height="{{ h.h }}" data-cx="{{ h.cx }}" data-cy="{{ h.cy }}" data-tip="{{ h.tip }}"/>{% endfor %}
+  </svg>
+  <details class="tbl"><summary>Show as table</summary>
+    <table class="grid"><tr><th>Up to</th><th>Space used</th></tr>
+    {% for r in growth.rows %}<tr><td>{{ r.day }}</td><td class="n">{{ r.size }}</td></tr>{% endfor %}
+    </table></details>
+  {% endif %}
+</div>
+
+<h2>Space by account</h2>
+<div class="section">
+  {% if accounts_chart.empty %}<p class="grey">Nothing downloaded yet.</p>{% else %}
+  {{ legend(kinds) }}
+  <svg class="chart" viewBox="0 0 {{ accounts_chart.w }} {{ accounts_chart.h }}" role="img" aria-label="Space used by each account">
+    <line x1="{{ accounts_chart.x0 }}" x2="{{ accounts_chart.x0 }}" y1="0" y2="{{ accounts_chart.h }}" class="base"/>
+    {% for b in accounts_chart.bars %}{% if b.d %}<path d="{{ b.d }}" fill="{{ b.fill }}"/>{% else %}
+    <text x="{{ accounts_chart.x0 - 8 }}" y="{{ b.ly }}" class="lbl" text-anchor="end">{{ b.label }}</text>
+    <text x="{{ b.vx }}" y="{{ b.ly }}" class="val">{{ b.value }}</text>{% endif %}{% endfor %}
+    {% for h in accounts_chart.hits %}<rect class="hit" x="{{ h.x }}" y="{{ h.y }}" width="{{ h.w }}" height="{{ h.h }}" data-tip="{{ h.tip }}"/>{% endfor %}
+  </svg>
+  {% endif %}
+</div>
+
+<h2>Posts by upload month <span class="sub">saved posts, by when TikTok says they were posted &middot; last 12 months</span></h2>
+<div class="section">
+  {% if monthly.empty %}<p class="grey">No posts from the last 12 months saved yet.</p>{% else %}
+  <svg class="chart" viewBox="0 0 {{ monthly.w }} {{ monthly.h }}" role="img" aria-label="Saved posts by upload month">
+    {{ yaxis(monthly) }}
+    {% for c in monthly.cols %}<path d="{{ c.d }}" fill="{{ monthly.fill }}"/>
+    {% if c.cap %}<text x="{{ c.cx }}" y="{{ c.cy }}" class="val" text-anchor="middle">{{ c.cap }}</text>{% endif %}{% endfor %}
+    {% for h in monthly.hits %}<rect class="hit" x="{{ h.x }}" y="{{ h.y }}" width="{{ h.w }}" height="{{ h.h }}" data-tip="{{ h.tip }}"/>{% endfor %}
+  </svg>
+  <details class="tbl"><summary>Show as table</summary>
+    <table class="grid"><tr><th>Month</th><th>Posts</th></tr>
+    {% for r in monthly.rows %}<tr><td>{{ r.month }}</td><td class="n">{{ r.n }}</td></tr>{% endfor %}
+    </table></details>
+  {% endif %}
+</div>
+
+<h2>Accounts <span class="sub">raw numbers</span></h2>
+<div class="section scroll">
+  <table class="grid raw">
+    <tr><th>Account</th><th>Posts</th><th>Stories</th><th>Lives</th><th>Files</th><th>Size</th><th>Avg post</th><th>Avg live</th><th>Newest post</th><th>Last download</th></tr>
+    {% for r in account_rows %}
+    <tr class="{{ '' if r.enabled else 'off' }}">
+      <td>@{{ r.username }}{% if not r.watched %} <span class="grey small">(removed)</span>{% elif not r.enabled %} <span class="grey small">(paused)</span>{% endif %}{% if r.private %} <span class="grey small">private</span>{% endif %}{% if r.error %} <span class="err small">error</span>{% endif %}</td>
+      <td class="n">{{ r.posts }}</td><td class="n">{{ r.stories }}</td><td class="n">{{ r.lives }}</td><td class="n">{{ r.files }}</td>
+      <td class="n"><b>{{ r.size }}</b></td><td class="n">{{ r.avg_post }}</td><td class="n">{{ r.avg_live }}</td>
+      <td>{{ r.newest_post }}</td><td>{{ r.last_dl|ago }}</td>
+    </tr>
+    {% else %}<tr><td colspan="10" class="grey">No accounts yet.</td></tr>{% endfor %}
+  </table>
+</div>
+
+<h2>System</h2>
+<div class="section">
+  <table class="kv">{% for k, v in system %}<tr><td class="k">{{ k }}:</td><td>{{ v }}</td></tr>{% endfor %}</table>
+</div>
+
+<div id="tip" class="tip" hidden></div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  var tip = document.getElementById("tip");
+  function place(e) {
+    var x = e.clientX + 14, y = e.clientY + 16;
+    if (x + tip.offsetWidth > window.innerWidth - 6) x = e.clientX - tip.offsetWidth - 10;
+    tip.style.left = x + "px"; tip.style.top = y + "px";
+  }
+  document.querySelectorAll("[data-tip]").forEach(function (el) {
+    el.addEventListener("mouseenter", function (e) {
+      tip.textContent = el.getAttribute("data-tip"); tip.hidden = false; place(e);
+      if (el.classList.contains("xh")) {           // line chart: crosshair + dot follow the hovered point
+        var svg = el.ownerSVGElement, cx = el.getAttribute("data-cx"), cy = el.getAttribute("data-cy");
+        var l = svg.querySelector(".xhair"), d = svg.querySelector(".xdot");
+        l.setAttribute("x1", cx); l.setAttribute("x2", cx); l.style.display = "block";
+        d.setAttribute("cx", cx); d.setAttribute("cy", cy); d.style.display = "block";
+      }
+    });
+    el.addEventListener("mousemove", place);
+    el.addEventListener("mouseleave", function () {
+      tip.hidden = true;
+      var svg = el.ownerSVGElement;
+      if (svg && el.classList.contains("xh")) {
+        svg.querySelector(".xhair").style.display = "none"; svg.querySelector(".xdot").style.display = "none";
+      }
+    });
+  });
+})();
+</script>
+{% endblock %}

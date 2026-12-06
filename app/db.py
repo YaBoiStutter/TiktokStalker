@@ -39,6 +39,16 @@ CREATE TABLE IF NOT EXISTS seen (
     username TEXT, kind TEXT, item_id TEXT, at REAL,
     PRIMARY KEY (username, kind, item_id)
 );
+CREATE TABLE IF NOT EXISTS files (
+    path     TEXT PRIMARY KEY,
+    username TEXT NOT NULL,
+    kind     TEXT NOT NULL,
+    item     TEXT,
+    posted   TEXT,
+    bytes    INTEGER NOT NULL,
+    mtime    REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS files_by_user ON files (username);
 """
 
 def _parse_ddl(schema: str) -> dict[str, list[tuple[str, str]]]:
@@ -48,8 +58,8 @@ def _parse_ddl(schema: str) -> dict[str, list[tuple[str, str]]]:
     for block in schema.split(";"):
         head, _, body = block.partition("(")
         words = head.split()
-        if not words or words[0].upper() != "CREATE":
-            continue
+        if len(words) < 2 or words[0].upper() != "CREATE" or words[1].upper() != "TABLE":
+            continue  # indexes etc. have nothing to migrate
         cols = []
         for line in body.rsplit(")", 1)[0].split(","):
             parts = line.strip().split(None, 1)
@@ -130,6 +140,25 @@ class DB:
     def delete_account(self, username: str) -> None:
         self.conn.execute("DELETE FROM accounts WHERE username = ?", (username,))
         self.conn.execute("DELETE FROM seen WHERE username = ?", (username,))
+
+    # ---- file index (feeds sizes and the Stats page) ----
+    def replace_files(self, rows: list[tuple], username: str | None = None) -> None:
+        """Swap in a fresh scan: one account's rows, or everything when username is None."""
+        c = self.conn
+        c.execute("BEGIN")
+        try:
+            if username is None:
+                c.execute("DELETE FROM files")
+            else:
+                c.execute("DELETE FROM files WHERE username = ?", (username,))
+            c.executemany("INSERT OR REPLACE INTO files VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
+            c.execute("COMMIT")
+        except Exception:
+            c.execute("ROLLBACK")
+            raise
+
+    def query(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
+        return self.conn.execute(sql, args).fetchall()
 
     # ---- seen items (stories) ----
     def seen(self, username: str, kind: str, item_id: str) -> bool:
