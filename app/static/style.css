@@ -218,5 +218,5 @@ table.raw td, table.raw th { white-space: nowrap; }
 td.small label { white-space: nowrap; }
 
 /* switched-off download options */
-label.opt-off span { color: #c00; text-decoration: line-through; }
-.opt-disabled { color: #c00; }
+label.opt-off span { color: #c00; font-weight: bold; text-decoration: line-through; }
+.opt-disabled { color: #c00; font-weight: bold; }
