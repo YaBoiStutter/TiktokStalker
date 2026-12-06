@@ -7,7 +7,8 @@
 <link rel="stylesheet" href="/static/style.css">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' fill='%232c2c5a'/><rect x='3' y='3' width='10' height='10' fill='%239999cc'/></svg>">
 </head>
-<body>
+<body class="{{ 'hol-' ~ holiday.theme if holiday }}">
+{% if holiday and holiday.deco %}<div class="decor" aria-hidden="true">{% for b in holiday.bits %}<span style="left:{{ b.left }}%;font-size:{{ b.size }}px;animation-delay:-{{ '%.1f'|format(b.delay) }}s;animation-duration:{{ '%.1f'|format(b.dur) }}s{% if holiday.theme in ('bonfire', 'newyear') %};top:{{ (b.left * 7) % 90 }}%{% endif %}">{{ holiday.deco }}</span>{% endfor %}</div>{% endif %}
 {% block page %}
 <div class="layout">
 <div class="box main">
@@ -15,6 +16,7 @@
     <h1>TikTok <span class="rainbow" aria-label="Stalker">{% for ch in "Stalker" %}<span style="--i:{{ loop.index0 }}" aria-hidden="true">{{ ch }}</span>{% endfor %}</span></h1>
     <span class="info">yt-dlp {{ ytdlp }} &middot; {{ disk }} &middot; up {{ uptime }}</span>
   </div>
+  {% if holiday %}<div class="holiday">{% if holiday.theme == 'stgeorge' %}<span class="ico flag"></span>{% elif holiday.theme == 'easter' %}<span class="ico egg"></span>{% elif holiday.key == 'remembrance' %}<span class="ico poppy"></span>{% endif %}{{ holiday.text }}</div>{% endif %}
   <div class="tabs">
     <a class="{{ 'on' if nav == 'index' }}" href="/">Accounts</a>
     <a class="{{ 'on' if nav == 'stats' }}" href="/stats">Stats</a>

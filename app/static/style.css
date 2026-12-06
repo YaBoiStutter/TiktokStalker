@@ -161,19 +161,20 @@ tr.off .avatar { opacity: .5; }
 .size { margin-top: 3px; padding-top: 3px; border-top: 1px dotted #b0b0c8; }
 
 /* the one bit of GeoCities: a colour-cycling "Stalker" */
+.rainbow { --c1: #ff4d4d; --c2: #ffa12e; --c3: #ffe94d; --c4: #4de36b; --c5: #4dc3ff; --c6: #c27dff; }
 .rainbow span {
-  color: #ff4d4d;
+  color: var(--c1);
   text-shadow: 1px 1px 0 #000;
   animation: rainbow 2.4s linear infinite;
   animation-delay: calc(var(--i) * -.24s);
 }
 @keyframes rainbow {
-  0%, 100% { color: #ff4d4d; }
-  17% { color: #ffa12e; }
-  33% { color: #ffe94d; }
-  50% { color: #4de36b; }
-  67% { color: #4dc3ff; }
-  83% { color: #c27dff; }
+  0%, 100% { color: var(--c1); }
+  17% { color: var(--c2); }
+  33% { color: var(--c3); }
+  50% { color: var(--c4); }
+  67% { color: var(--c5); }
+  83% { color: var(--c6); }
 }
 @media (prefers-reduced-motion: reduce) { .rainbow span { animation: none; } }
 
@@ -248,3 +249,60 @@ table.lv-kv .err { margin: 0; }
 .lv form { margin: 6px 0 0; }
 .lv button { width: 100%; }
 table.lv-kv td.err { white-space: normal; width: auto; font-weight: normal; color: #c00; }
+
+/* ---- holidays (Easter eggs) ---------------------------------------------------------------- */
+.holiday { padding: 5px 12px; text-align: center; font: bold 12px Verdana, Tahoma, Arial, sans-serif;
+           border-bottom: 1px solid #808080; }
+.holiday .ico { display: inline-block; vertical-align: -2px; margin-right: 6px; }
+.decor { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
+.decor span { position: absolute; top: -30px; animation: fall linear infinite; opacity: .85; }
+@keyframes fall { to { transform: translateY(110vh) rotate(200deg); } }
+.layout, .box.login { position: relative; z-index: 1; }
+@media (prefers-reduced-motion: reduce) { .decor { display: none; } }
+
+/* Christmas Eve / Day / Boxing Day: red and green, falling snow */
+.hol-christmas .rainbow { --c1: #ff3b3b; --c2: #ffffff; --c3: #3bd16f; --c4: #ffd700; --c5: #ff3b3b; --c6: #3bd16f; }
+.hol-christmas .top { border-bottom-color: #c8102e; }
+.hol-christmas .holiday { background: #b3001b; color: #fff; border-bottom: 3px solid #1e7b34; }
+.hol-christmas .decor span { color: #fff; text-shadow: 0 0 2px #6a6a9a; }
+
+/* Halloween: orange and purple, slow bats */
+.hol-halloween .rainbow { --c1: #ff8c1a; --c2: #b46bff; --c3: #7cff4d; --c4: #ff8c1a; --c5: #b46bff; --c6: #ffd24d; }
+.hol-halloween .top { background: #1a0d2e; border-bottom-color: #ff8c1a; }
+.hol-halloween .holiday { background: #2a1245; color: #ff9a2e; }
+.hol-halloween .decor span { animation-name: flit; animation-duration: 18s !important; top: auto; bottom: -30px; }
+@keyframes flit { 0% { transform: translate(0, 0); } 50% { transform: translate(60px, -55vh); } 100% { transform: translate(-40px, -115vh); } }
+
+/* St George's Day: red cross on white */
+.hol-stgeorge .rainbow { --c1: #ce1124; --c2: #ffffff; --c3: #ce1124; --c4: #ffffff; --c5: #ce1124; --c6: #ffffff; }
+.hol-stgeorge .top { border-bottom-color: #ce1124; }
+.hol-stgeorge .holiday { background: #fff; color: #ce1124; border-bottom: 3px solid #ce1124; }
+.hol-stgeorge .ico.flag { width: 24px; height: 14px; border: 1px solid #999; background:
+  linear-gradient(#ce1124, #ce1124) center / 100% 4px no-repeat,
+  linear-gradient(#ce1124, #ce1124) center / 4px 100% no-repeat, #fff; }
+
+/* Easter and Mothering Sunday: pastels */
+.hol-easter .rainbow { --c1: #ffb3d9; --c2: #ffe08a; --c3: #b8f2a6; --c4: #a6d8ff; --c5: #d7b8ff; --c6: #ffc9a6; }
+.hol-easter .top { border-bottom-color: #ffb3d9; }
+.hol-easter .holiday { color: #6a4c93; background: linear-gradient(90deg, #fde2f3, #fff5c0, #e2f0cb, #d4e4ff, #eadcff); }
+.hol-easter .ico.egg { width: 12px; height: 16px; border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%;
+  background: repeating-linear-gradient(170deg, #ffb3d9 0 4px, #ffe08a 4px 8px, #a6d8ff 8px 12px); border: 1px solid #b38fc8; }
+
+/* Pancake Day */
+.hol-pancake .rainbow { --c1: #ffd36b; --c2: #ffe9a8; --c3: #fff27a; --c4: #ffd36b; --c5: #f5b942; --c6: #ffe9a8; }
+.hol-pancake .holiday { background: #fff3c4; color: #8a5a00; }
+
+/* Bonfire Night and New Year: night sky, gold and sparks */
+.hol-bonfire .rainbow { --c1: #ff6a00; --c2: #ffd700; --c3: #ff3b3b; --c4: #ffae00; --c5: #ffffff; --c6: #ffd700; }
+.hol-bonfire .top, .hol-newyear .top { background: #10102a; border-bottom-color: #ffb347; }
+.hol-bonfire .holiday { background: #1b1b2f; color: #ffb347; }
+.hol-newyear .rainbow { --c1: #ffd700; --c2: #ffffff; --c3: #ffd700; --c4: #c0c0ff; --c5: #ffd700; --c6: #ffffff; }
+.hol-newyear .holiday { background: #1b1b3f; color: #ffd700; }
+.hol-bonfire .decor span, .hol-newyear .decor span { color: #ffd700; animation-name: twinkle; top: auto; }
+@keyframes twinkle { 0%, 100% { opacity: 0; transform: scale(.4); } 50% { opacity: 1; transform: scale(1.2); } }
+
+/* Remembrance: plain and still - no animation */
+.hol-remembrance .rainbow span { animation: none; color: #fff; }
+.hol-remembrance .holiday { background: #f4f4f4; color: #222; font-weight: normal; }
+.hol-remembrance .ico.poppy { width: 14px; height: 14px; border-radius: 50%;
+  background: radial-gradient(circle, #111 0 22%, #d0021b 24%); }

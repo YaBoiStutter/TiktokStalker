@@ -42,6 +42,9 @@
       <tr><td class="k"><label for="per_page">Accounts per page:</label></td>
           <td><input class="num" id="per_page" name="per_page" type="number" min="5" max="500" step="1" value="{{ s.per_page }}">
               <span class="help">Live and recording accounts are always listed first.</span></td></tr>
+      <tr><td class="k"><label for="holidays">Holiday themes:</label></td>
+          <td><input id="holidays" name="holidays" type="checkbox" value="1" {{ 'checked' if s.holidays == '1' }}>
+              <span class="help">A message and matching colours on Christmas, Easter, St George's Day, Halloween, Bonfire Night and a few others.</span></td></tr>
     </table>
   </div>
 

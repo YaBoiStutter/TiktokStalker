@@ -26,6 +26,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "max_parallel": "2",        # simultaneous post/story download jobs (lives don't count)
     "remux_lives": "1",         # convert finished .ts recordings to .mp4
     "per_page": "25",           # accounts per page in the web UI
+    "holidays": "1",            # holiday banners and colours (St George's Day, Christmas...)
     "min_free_gb": "5",         # pause downloads/recordings below this much free space (0 = off)
     "proxy": "",                # optional http/socks proxy for everything
 }

@@ -21,7 +21,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
-from . import config, logbuf, stats
+from . import config, holidays, logbuf, stats
 from .db import DB
 from .tiktok import normalize_username
 from .worker import Worker, avatar_path
@@ -90,7 +90,8 @@ def page(request: Request, name: str, **ctx) -> HTMLResponse:
     except OSError:
         disk = "?"
     ctx.update(request=request, disk=disk, ytdlp=worker.ytdlp_version, now=time.time(),
-               nav=name.split(".")[0])
+               nav=name.split(".")[0],
+               holiday=holidays.today() if db.settings().get("holidays", "1") == "1" else None)
     if authed(request):
         for k, v in status_ctx().items():
             ctx.setdefault(k, v)
@@ -377,6 +378,7 @@ async def save_settings(request: Request):
         except ValueError:
             pass
     db.set_setting("remux_lives", "1" if form.get("remux_lives") else "0")
+    db.set_setting("holidays", "1" if form.get("holidays") else "0")
     db.set_setting("proxy", str(form.get("proxy", "")).strip())
     if form.get("clear_cookies"):
         config.COOKIES_PATH.unlink(missing_ok=True)
