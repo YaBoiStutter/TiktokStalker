@@ -94,7 +94,42 @@ def page(request: Request, name: str, **ctx) -> HTMLResponse:
     if authed(request):
         for k, v in status_ctx().items():
             ctx.setdefault(k, v)
+        ctx.setdefault("lives", live_ctx())
     return templates.TemplateResponse(request, name, ctx)
+
+
+def live_ctx() -> list[dict]:
+    """Everyone currently live (lives enabled), recording or not, for the "Currently LIVE" box."""
+    now = time.time()
+    try:
+        avatars = {p.stem for p in config.AVATAR_DIR.glob("*.img")}
+    except OSError:
+        avatars = set()
+    out = []
+    for a in db.accounts():
+        u = a["username"]
+        rec = worker.recordings.get(u)
+        if not rec and not (a["enabled"] and a["do_lives"] and a["is_live"]):
+            continue
+        meta = worker.live_meta.get(u, {})
+        item = {"username": u, "avatar": u in avatars, "live_since": meta.get("started"),
+                "viewers": meta.get("viewers"), "checked": meta.get("checked")}
+        if rec:
+            secs = max(now - rec.started, 1)
+            nbytes = rec.size()
+            item.update(recording=True, stopping=rec.stopping, rec_since=rec.started, quality=rec.quality,
+                        bytes=nbytes, mbps=nbytes * 8 / secs / 1e6, gb_hour=nbytes / secs * 3600 / 1e9)
+        else:
+            if u in worker.skip_rooms:
+                why = "Stopped by you"
+            elif u in worker.live_fail:
+                why = (a["last_error"] or "Can't record").removeprefix("live: ")
+            else:
+                why = "Starting..."
+            item.update(recording=False, why=why)
+        out.append(item)
+    out.sort(key=lambda i: (not i["recording"], i["username"]))
+    return out
 
 
 def status_ctx() -> dict:
@@ -221,6 +256,11 @@ async def accounts_partial(request: Request):
     return page(request, "_accounts.html", **accounts_ctx(request))
 
 
+@route("/partials/live")
+async def live_partial(request: Request):
+    return page(request, "_live.html")
+
+
 @route("/partials/status")
 async def status_partial(request: Request):
     return page(request, "_status.html")
@@ -282,6 +322,9 @@ async def backfill(request: Request):
 async def stop(request: Request):
     username = request.path_params["username"]
     await worker.stop_recording(username)
+    ref = urlparse(request.headers.get("referer") or "")
+    if ref.path in ("/stats", "/settings", "/logs"):  # Stop pressed in the LIVE box on another page
+        return back(ref.path)
     return home(request)
 
 

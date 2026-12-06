@@ -89,7 +89,14 @@ async def room_info(s: AsyncSession, username: str) -> dict:
         raise UserNotFound("no live room")
     if d.get("statusCode", 0) != 0 or not user.get("id"):
         raise TikTokError(f"room info: {d.get('message') or d.get('statusCode')}")
-    status = (data.get("liveRoom") or {}).get("status") or user.get("status")
+    room = data.get("liveRoom") or {}
+    status = room.get("status") or user.get("status")
+    started = room.get("startTime")
+    try:
+        started = float(started) / (1000 if float(started) > 1e12 else 1) if started else None
+    except (TypeError, ValueError):
+        started = None
+    viewers = (room.get("liveRoomStats") or {}).get("userCount")
     return {
         "user_id": str(user["id"]),
         "sec_uid": user.get("secUid"),
@@ -97,6 +104,8 @@ async def room_info(s: AsyncSession, username: str) -> dict:
         "avatar": user.get("avatarThumb") or user.get("avatarMedium"),
         "room_id": user.get("roomId"),
         "is_live": status == 2,
+        "live_started": started,  # when the broadcast began (TikTok's clock)
+        "viewers": viewers if isinstance(viewers, int) else None,
     }
 
 
@@ -122,12 +131,15 @@ async def user_detail(s: AsyncSession, username: str) -> dict:
 
 # Stream qualities from worst to best, as TikTok names them in its two formats.
 _LIVE_QUALITY = ("ld", "SD1", "sd", "SD2", "hd", "HD1", "uhd", "FULL_HD1", "origin", "ORIGION")
+_QUALITY_NAME = {"ld": "360p", "SD1": "360p", "sd": "480p", "SD2": "480p", "hd": "720p", "HD1": "720p",
+                 "uhd": "1080p", "FULL_HD1": "1080p", "origin": "source", "ORIGION": "source"}
 LIVE_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
            "Chrome/131.0.0.0 Safari/537.36")
 
 
-async def live_stream_url(s: AsyncSession, room_id: str) -> str:
-    """Best video stream URL (FLV preferred) for a live room, straight from TikTok's webcast API."""
+async def live_stream_url(s: AsyncSession, room_id: str) -> tuple[str, str]:
+    """Best video stream (FLV preferred) for a live room, straight from TikTok's webcast API.
+    Returns (url, quality label such as "1080p" or "source")."""
     r = await s.get("https://webcast.tiktok.com/webcast/room/info/", params={"aid": "1988", "room_id": room_id})
     try:
         d = r.json()
@@ -142,7 +154,7 @@ async def live_stream_url(s: AsyncSession, room_id: str) -> str:
         raise TikTokError(f"live room info: status_code {code}, room status {data.get('status')}")
     su = data.get("stream_url") or {}
     rank = {q: i for i, q in enumerate(_LIVE_QUALITY)}
-    found: list[tuple[int, int, str]] = []  # (quality rank, prefer flv, url)
+    found: list[tuple[int, int, str, str]] = []  # (quality rank, prefer flv, url, label)
     try:
         inner = json.loads(su["live_core_sdk_data"]["pull_data"]["stream_data"])["data"]
     except (KeyError, TypeError, ValueError):
@@ -150,22 +162,25 @@ async def live_stream_url(s: AsyncSession, room_id: str) -> str:
     for q, v in inner.items():
         main = (v or {}).get("main") or {}
         try:
-            if json.loads(main.get("sdk_params") or "{}").get("VCodec") == "":
-                continue  # audio-only rendition
+            sdk = json.loads(main.get("sdk_params") or "{}")
         except ValueError:
-            pass
+            sdk = {}
+        if sdk.get("VCodec") == "":
+            continue  # audio-only rendition
+        label = str(sdk.get("resolution") or _QUALITY_NAME.get(q, q))
         for kind, pref in (("flv", 1), ("hls", 0)):
             if str(main.get(kind) or "").startswith("http"):
-                found.append((rank.get(q, -1), pref, main[kind]))
+                found.append((rank.get(q, -1), pref, main[kind], label))
     for q, url in (su.get("flv_pull_url") or {}).items():
         if str(url).startswith("http"):
-            found.append((rank.get(q, -1), 1, url))
+            found.append((rank.get(q, -1), 1, url, _QUALITY_NAME.get(q, q)))
     for key in ("hls_pull_url", "rtmp_pull_url"):
         if str(su.get(key) or "").startswith("http"):
-            found.append((rank["origin"] - 1, 0, su[key]))
+            found.append((rank["origin"] - 1, 0, su[key], "source"))
     if not found:
         raise TikTokError("live room info: no stream URLs")
-    return max(found)[2]
+    best = max(found)
+    return best[2], best[3]
 
 
 async def story_items(s: AsyncSession, user_id: str) -> list[dict]:

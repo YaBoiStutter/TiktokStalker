@@ -1,0 +1,40 @@
+<div class="side-top" data-now="{{ now }}">
+  <b>Currently <span class="{{ 'flash' if lives }}">LIVE</span></b>
+  <span class="cnt">{{ lives|length }}</span>
+</div>
+<div class="side-body">
+{% for l in lives %}
+  <div class="lv">
+    <div class="lv-head">
+      {% if l.avatar %}<img class="avatar sm" src="/avatar/{{ l.username }}" alt="" width="28" height="28">
+      {% else %}<span class="avatar sm blank">{{ l.username[0]|upper }}</span>{% endif %}
+      <div>
+        <a href="https://www.tiktok.com/@{{ l.username }}/live" target="_blank" rel="noopener noreferrer"><b>@{{ l.username }}</b></a><br>
+        {% if l.recording %}<span class="live">&#9679; REC</span>{% if l.stopping %} <span class="grey">stopping&hellip;</span>{% endif %}
+        {% else %}<span class="grey">not recording</span>{% endif %}
+      </div>
+    </div>
+    <table class="lv-kv">
+      <tr><td>Live for</td><td>{% if l.live_since %}<span data-since="{{ l.live_since }}">{{ (now - l.live_since)|hms }}</span>{% else %}<span class="grey">?</span>{% endif %}</td></tr>
+      {% if l.viewers is not none %}<tr><td>Viewers</td><td>{{ '{:,}'.format(l.viewers) }}</td></tr>{% endif %}
+      {% if l.recording %}
+      <tr><td>Recording</td><td><span data-since="{{ l.rec_since }}">{{ (now - l.rec_since)|hms }}</span></td></tr>
+      <tr><td>File size</td><td>{{ l.bytes|size }}</td></tr>
+      <tr><td>Bitrate</td><td>{{ '%.1f'|format(l.mbps) }} Mbps</td></tr>
+      <tr><td>Per hour</td><td>~{{ '%.2f'|format(l.gb_hour) }} GB</td></tr>
+      {% if l.quality %}<tr><td>Quality</td><td>{{ l.quality }}</td></tr>{% endif %}
+      {% else %}
+      <tr><td colspan="2" class="err">{{ l.why }}</td></tr>
+      {% endif %}
+      {% if l.checked %}<tr><td>Checked</td><td class="grey">{{ l.checked|ago }}</td></tr>{% endif %}
+    </table>
+    {% if l.recording and not l.stopping %}
+    <form method="post" action="/accounts/{{ l.username }}/stop" onsubmit="return confirm('Stop recording @{{ l.username }}? The rest of this live is skipped.')">
+      <button class="danger">Stop recording</button>
+    </form>
+    {% endif %}
+  </div>
+{% else %}
+  <p class="grey none">Nobody is live right now.</p>
+{% endfor %}
+</div>

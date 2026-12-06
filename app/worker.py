@@ -116,6 +116,7 @@ class Recording:
     proc: asyncio.subprocess.Process | None = None
     stopping: bool = False
     room_id: str | None = None
+    quality: str | None = None
 
     def size(self) -> int:
         total = 0
@@ -153,6 +154,7 @@ class Worker:
         self.skip_rooms: dict[str, str] = {}  # username -> live room the user manually stopped
         self.live_fail: dict[str, str] = {}  # username -> live room we couldn't record (log it once)
         self.avatar_tried: dict[str, float] = {}  # username -> last profile picture download attempt
+        self.live_meta: dict[str, dict] = {}  # username -> {"started", "viewers", "checked"} while live
         self.total_bytes: int | None = None  # whole downloads folder; None until the first count
         self.counted_at: float | None = None
         self.fails: dict[tuple[str, str], int] = {}  # consecutive failures per (username, kind)
@@ -326,8 +328,9 @@ class Worker:
             if not a["enabled"]:
                 continue
             u = a["username"]
-            if a["do_lives"] and u not in self.recordings and a["next_live"] <= now:
-                self._job(u, "live", self._check_live)
+            if a["do_lives"] and a["next_live"] <= now:
+                # While recording, only refresh the viewer count etc. for the "Currently LIVE" box.
+                self._job(u, "live", self._refresh_live_meta if u in self.recordings else self._check_live)
             if a["do_posts"] and a["next_posts"] <= now:
                 self._job(u, "posts", self._check_posts)
             if a["do_stories"] and a["next_stories"] <= now:
@@ -418,6 +421,11 @@ class Worker:
         failing = info["is_live"] and self.live_fail.get(username) == info["room_id"]
         self.db.update_account(username, last_live=time.time(), is_live=int(info["is_live"]),
                                **({} if failing else {"last_error": None}))
+        if info["is_live"]:
+            self.live_meta[username] = {"started": info.get("live_started"), "viewers": info.get("viewers"),
+                                        "checked": time.time()}
+        else:
+            self.live_meta.pop(username, None)
         if not info["is_live"]:
             self.skip_rooms.pop(username, None)
             self.live_fail.pop(username, None)
@@ -432,6 +440,15 @@ class Worker:
                             room_id=info["room_id"])
             self.recordings[username] = rec
             self._spawn(self._record(rec))
+
+    async def _refresh_live_meta(self, username: str) -> None:
+        s = self.db.settings()
+        self.db.update_account(username, next_live=_next(_f(s, "live_interval", 0.5)))
+        async with tiktok.new_session(s["proxy"]) as sess:
+            info = await tiktok.room_info(sess, username)
+        if info["is_live"]:
+            self.live_meta[username] = {"started": info.get("live_started"), "viewers": info.get("viewers"),
+                                        "checked": time.time()}
 
     async def _record(self, rec: Recording) -> None:
         u = rec.username
@@ -502,13 +519,13 @@ class Worker:
             try:
                 try:
                     async with tiktok.new_session(proxy) as sess:
-                        stream = await tiktok.live_stream_url(sess, rec.room_id)
+                        stream, rec.quality = await tiktok.live_stream_url(sess, rec.room_id)
                 except tiktok.LoginRequired:
                     if not tiktok.has_cookies():
                         raise
                     # 18+ / logged-in-only live: this is the one place lives use the cookies.
                     async with tiktok.new_session(proxy, login=True) as sess:
-                        stream = await tiktok.live_stream_url(sess, rec.room_id)
+                        stream, rec.quality = await tiktok.live_stream_url(sess, rec.room_id)
             except tiktok.LoginRequired:
                 raise
             except Exception as e:

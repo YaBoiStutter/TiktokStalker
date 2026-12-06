@@ -9,7 +9,8 @@
 </head>
 <body>
 {% block page %}
-<div class="box">
+<div class="layout">
+<div class="box main">
   <div class="top">
     <h1>TikTok <span class="rainbow" aria-label="Stalker">{% for ch in "Stalker" %}<span style="--i:{{ loop.index0 }}" aria-hidden="true">{{ ch }}</span>{% endfor %}</span></h1>
     <span class="info">yt-dlp {{ ytdlp }} &middot; {{ disk }} &middot; up {{ uptime }}</span>
@@ -24,6 +25,39 @@
   <div class="content">{% block body %}{% endblock %}</div>
   <div class="foot">TikTok Stalker v1.1 - YaBoiStutter - <a href="https://github.com/YaBoiStutter/TiktokStalker" target="_blank" rel="noopener noreferrer">github.com/YaBoiStutter/TiktokStalker</a></div>
 </div>
+<div class="box side{{ ' empty' if not lives }}" id="livebox" aria-live="polite">{% include "_live.html" %}</div>
+</div>
+<script>
+// "Currently LIVE" box: timers tick every second, everything else refreshes every 5 s.
+(function () {
+  var box = document.getElementById("livebox"), skew = 0;
+  function sync() {
+    var top = box.querySelector("[data-now]");
+    if (top) skew = parseFloat(top.getAttribute("data-now")) - Date.now() / 1000;  // server vs browser clock
+  }
+  function pad(n) { return (n < 10 ? "0" : "") + n; }
+  function tick() {
+    var now = Date.now() / 1000 + skew;
+    box.querySelectorAll("[data-since]").forEach(function (el) {
+      var s = Math.max(0, Math.floor(now - parseFloat(el.getAttribute("data-since"))));
+      el.textContent = pad(Math.floor(s / 3600)) + ":" + pad(Math.floor(s % 3600 / 60)) + ":" + pad(s % 60);
+    });
+  }
+  async function refresh() {
+    if (document.hidden) return;
+    try {
+      var r = await fetch("/partials/live", {credentials: "same-origin"});
+      if (!r.ok) return;
+      box.innerHTML = await r.text();
+      box.classList.toggle("empty", !box.querySelector(".lv"));
+      sync(); tick();
+    } catch (e) {}
+  }
+  sync();
+  setInterval(tick, 1000);
+  setInterval(refresh, 5000);
+})();
+</script>
 {% endblock %}
 {% block scripts %}{% endblock %}
 </body>

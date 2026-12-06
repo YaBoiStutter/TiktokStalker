@@ -33,8 +33,11 @@ def compact(n: float) -> str:
     return f"{n / 1000:.0f}K" if n >= 10000 else f"{n:,.0f}"
 
 
-def nice_max(v: float) -> tuple[float, float]:
-    """A round axis maximum >= v and its tick step (4 steps)."""
+def nice_max(v: float, whole: bool = False) -> tuple[float, float]:
+    """A round axis maximum >= v and its tick step (about 4 steps). whole=True for counts:
+    never a fractional tick (a max of 2 gives 0, 1, 2 rather than 0, 0.5, 1, 1.5, 2)."""
+    if whole and v <= 4:
+        return max(1, math.ceil(v)), 1
     if v <= 0:
         return 4, 1
     step = v / 4
@@ -44,6 +47,10 @@ def nice_max(v: float) -> tuple[float, float]:
             step = m * mag
             break
     return step * 4, step
+
+
+def ticks(top: float, step: float) -> list[float]:
+    return [step * n for n in range(int(round(top / step)) + 1)]
 
 
 def bytes_axis(v: float) -> tuple[float, float, float, str]:
@@ -95,7 +102,7 @@ def daily_chart(db, days: int = 30) -> dict:
         sizes[r["d"]] = sizes.get(r["d"], 0) + (r["b"] or 0)
     day_list = [start + timedelta(days=i) for i in range(days)]
     totals = [sum(counts.get(d.isoformat(), {}).values()) for d in day_list]
-    top, step = nice_max(max(totals) if totals else 0)
+    top, step = nice_max(max(totals) if totals else 0, whole=True)
     H, PT, PB = 190, 10, 22
     ph = H - PT - PB
     slot = (W - PAD_L - PAD_R) / days
@@ -125,7 +132,7 @@ def daily_chart(db, days: int = 30) -> dict:
             xlabels.append({"x": x + bw / 2, "label": d.strftime("%d %b")})
         rows.append({"day": label, **{k: c.get(k, 0) for k, _, _ in KINDS}, "size": size(sizes.get(key, 0))})
     grid = [{"y": PT + ph - v / top * ph, "label": compact(v)}
-            for v in [step * n for n in range(5)]]
+            for v in ticks(top, step)]
     return {"w": W, "h": H, "x0": PAD_L, "x1": W - PAD_R, "base": PT + ph, "grid": grid, "shapes": shapes,
             "hits": hits, "xlabels": xlabels, "rows": list(reversed(rows)), "empty": not any(totals),
             "total": sum(totals)}
@@ -164,7 +171,7 @@ def growth_chart(db) -> dict:
              "tip": f"{d.strftime('%d %b %Y')}: {size(b)}"} for (x, y), (d, b) in zip(xy, pts)]
     xl_every = max(1, len(pts) // 5)
     xlabels = [{"x": xy[i][0], "label": pts[i][0].strftime("%d %b")} for i in range(0, len(pts), xl_every)]
-    grid = [{"y": PT + ph - v / top * ph, "label": f"{v:g} {unit}"} for v in [step * n for n in range(5)]]
+    grid = [{"y": PT + ph - v / top * ph, "label": f"{v:g} {unit}"} for v in ticks(top, step)]
     rows = [{"day": d.strftime("%d %b %Y"), "size": size(b)} for d, b in reversed(pts)]
     return {"w": W, "h": H, "x0": PAD_L, "x1": W - PAD_R, "base": PT + ph, "line": line, "area": area,
             "end": {"x": xy[-1][0], "y": xy[-1][1], "label": size(pts[-1][1])}, "hits": hits, "grid": grid,
@@ -228,7 +235,7 @@ def monthly_posts_chart(db, months: int = 12) -> dict:
     vals = [counts.get(f"{y}{m:02d}", 0) for y, m in ym]
     if not any(vals):
         return {"empty": True}
-    top, step = nice_max(max(vals))
+    top, step = nice_max(max(vals), whole=True)
     H, PT, PB = 170, 16, 22
     ph = H - PT - PB
     slot = (W - PAD_L - PAD_R) / months
@@ -244,7 +251,7 @@ def monthly_posts_chart(db, months: int = 12) -> dict:
                          "cx": x + bw / 2, "cy": PT + ph - h - 4})
         hits.append({"x": PAD_L + i * slot, "y": PT, "w": slot, "h": ph, "tip": f"{label}: {_plural(n, 'post')}"})
         xlabels.append({"x": x + bw / 2, "label": datetime(y, m, 1).strftime("%b")})
-    grid = [{"y": PT + ph - v / top * ph, "label": compact(v)} for v in [step * n for n in range(5)]]
+    grid = [{"y": PT + ph - v / top * ph, "label": compact(v)} for v in ticks(top, step)]
     rows = [{"month": datetime(y, m, 1).strftime("%b %Y"), "n": n} for (y, m), n in reversed(list(zip(ym, vals)))]
     return {"w": W, "h": H, "x0": PAD_L, "x1": W - PAD_R, "base": PT + ph, "cols": cols, "hits": hits,
             "grid": grid, "xlabels": xlabels, "rows": rows, "empty": False, "fill": COLOR["posts"]}
@@ -356,7 +363,7 @@ def build(db, worker) -> dict:
         ("Stories", f"{tiles_q['stories']:,}"),
         ("Lives", f"{tiles_q['lives']:,}"),
         ("Files", f"{tiles_q['files']:,}"),
-        ("Last 7 days", f"{tiles_q['week_n']:,} items · {size(tiles_q['week_b'])}"),
+        ("Last 7 days", f"{_plural(tiles_q['week_n'], 'item')} · {size(tiles_q['week_b'])}"),
     ]
     return {
         "counting": worker.counted_at is None,
