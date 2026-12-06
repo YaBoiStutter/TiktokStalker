@@ -14,6 +14,7 @@ from . import config
 
 # Validated categorical palette (colour-blind separation + 3:1 contrast on white): fixed order.
 KINDS = [("posts", "Posts", "#3b55c4"), ("stories", "Stories", "#18a58a"), ("lives", "Lives", "#d23f3f")]
+SINGULAR = {"posts": "post", "stories": "story", "lives": "live"}
 COLOR = {k: c for k, _, c in KINDS}
 OTHER = "#8a8aa3"
 ITEM = "COUNT(DISTINCT username || '/' || COALESCE(item, path))"  # a photo post = one item, many files
@@ -71,7 +72,9 @@ def right_rounded(x: float, y: float, w: float, h: float, r: float = 4) -> str:
 
 
 def _plural(n: int, word: str) -> str:
-    return f"{n} {word}" if n == 1 else f"{n} {word}s" if not word.endswith("y") else f"{n} {word[:-1]}ies"
+    if n == 1:
+        return f"{n} {word}"
+    return f"{n} {word[:-1]}ies" if word.endswith("y") else f"{n} {word}s"
 
 
 # --------------------------------------------------------------- charts ----
@@ -115,9 +118,8 @@ def daily_chart(db, days: int = 30) -> dict:
                 shapes.append({"d": f"M{x:.1f},{y + gap:.1f} h{bw:.1f} v{seg_h:.1f} h{-bw:.1f} Z", "fill": COLOR[k]})
             y_base = y
         label = d.strftime("%a %d %b")
-        tip = label + ": " + (", ".join(_plural(c.get(k, 0), name.lower()[:-1] if name != "Stories" else "story")
-                                        for k, name, _ in KINDS) + f" ({size(sizes.get(key, 0))})"
-                              if totals[i] else "nothing new")
+        tip = label + ": " + (", ".join(_plural(c.get(k, 0), SINGULAR[k]) for k, _, _ in KINDS)
+                              + f" ({size(sizes.get(key, 0))})" if totals[i] else "nothing new")
         hits.append({"x": PAD_L + i * slot, "y": PT, "w": slot, "h": ph, "tip": tip})
         if i % 5 == 0 or i == days - 1:
             xlabels.append({"x": x + bw / 2, "label": d.strftime("%d %b")})
@@ -268,7 +270,7 @@ def type_split(db) -> dict:
 def account_rows(db) -> list[dict]:
     accts = {a["username"]: a for a in db.accounts()}
     rows = {}
-    for r in db.query(f"""SELECT username,
+    for r in db.query("""SELECT username,
             COUNT(DISTINCT CASE WHEN kind='posts' THEN COALESCE(item, path) END) posts,
             COUNT(DISTINCT CASE WHEN kind='stories' THEN COALESCE(item, path) END) stories,
             COUNT(DISTINCT CASE WHEN kind='lives' THEN COALESCE(item, path) END) lives,
@@ -340,7 +342,7 @@ def system_rows(db, worker) -> list[tuple[str, str]]:
 
 
 def build(db, worker) -> dict:
-    tiles_q = db.query(f"""SELECT
+    tiles_q = db.query("""SELECT
         COUNT(DISTINCT CASE WHEN kind='posts' THEN username || '/' || COALESCE(item, path) END) posts,
         COUNT(DISTINCT CASE WHEN kind='stories' THEN username || '/' || COALESCE(item, path) END) stories,
         COUNT(DISTINCT CASE WHEN kind='lives' THEN username || '/' || COALESCE(item, path) END) lives,

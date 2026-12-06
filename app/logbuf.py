@@ -52,8 +52,7 @@ def setup_logging() -> None:
     except OSError as e:
         root.warning("file logging disabled: %s", e)
     root.addHandler(BufferHandler())
-    for noisy in ("uvicorn.access", "httpx"):
-        logging.getLogger(noisy).setLevel(logging.WARNING)
+    logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
 
 
 def recent(n: int = 500) -> list[tuple[str, str, str]]:

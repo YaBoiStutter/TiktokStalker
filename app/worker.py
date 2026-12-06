@@ -538,8 +538,8 @@ class Worker:
         return cmd
 
     async def _finalise(self, src: Path, remux: bool) -> None:
-        """yt-dlp records lives as MPEG-TS/FLV (crash-safe). If it was interrupted before its own
-        fix-up step, the file may be raw TS with an .mp4 name - detect the real container and fix it."""
+        """Lives are recorded as MPEG-TS (crash-safe); the SOCKS-proxy fallback via yt-dlp may leave
+        TS/FLV, sometimes with an .mp4 name. Detect the real container, then remux to .mp4 or rename."""
         ffprobe, ffmpeg = shutil.which("ffprobe"), shutil.which("ffmpeg")
         if not ffprobe or not ffmpeg:
             return

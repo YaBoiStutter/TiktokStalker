@@ -116,7 +116,6 @@ button, .btn {
 button:active { border-style: inset; }
 button.primary { font-weight: bold; }
 button.danger { color: #a00; }
-form.inline { display: inline; margin: 0; }
 .actions { white-space: nowrap; }
 .actions form { display: inline; }
 

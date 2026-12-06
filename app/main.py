@@ -74,17 +74,8 @@ def hms(seconds: float) -> str:
     return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}"
 
 
-def size(n) -> str:
-    n = float(n or 0)
-    for unit in ("B", "KB", "MB", "GB"):
-        if n < 1000:
-            return f"{n:.0f} {unit}" if unit in ("B", "KB") else f"{n:.1f} {unit}"
-        n /= 1000
-    return f"{n:.2f} TB"
-
-
 templates.env.filters["ago"] = ago
-templates.env.filters["size"] = size
+templates.env.filters["size"] = stats.size
 templates.env.filters["hms"] = hms
 
 

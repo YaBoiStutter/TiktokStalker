@@ -39,6 +39,7 @@ docker compose up -d --build
 - **Stopping a live** skips the rest of that broadcast. Their next live still records.
 - **Something not working?** Check the Logs tab first. It's usually TikTok changing something, and a yt-dlp update fixes it.
 - **Disk space:** downloads pause automatically when free space drops below 5 GB. You can change this in Settings.
+- **Moving to another server:** Settings → Backup downloads your account list or a full backup with restore instructions inside.
 
 It relies on TikTok's unofficial web endpoints, so expect the odd hiccup. Please only archive things you have a right to keep, and respect people's privacy.
 
