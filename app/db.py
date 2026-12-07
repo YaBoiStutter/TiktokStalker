@@ -157,6 +157,25 @@ class DB:
             c.execute("ROLLBACK")
             raise
 
+    def latest_uploads(self) -> dict[str, float]:
+        """Newest saved post or story per account, as a Unix time of when it was posted on TikTok.
+        TikTok IDs carry their creation time (in seconds) in the top 32 bits."""
+        out = {}
+        now = time.time()
+        for username, item, posted in self.conn.execute(
+            "SELECT username, MAX(CAST(item AS INTEGER)), MAX(posted) FROM files "
+            "WHERE kind IN ('posts', 'stories') AND item GLOB '[0-9]*' GROUP BY username"
+        ):
+            ts = (item or 0) >> 32
+            if not 1_400_000_000 < ts < now + 86400 and posted:  # not a TikTok-style ID: fall back to the day
+                try:
+                    ts = time.mktime(time.strptime(posted, "%Y%m%d"))
+                except ValueError:
+                    ts = 0
+            if ts:
+                out[username] = ts
+        return out
+
     def query(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
         return self.conn.execute(sql, args).fetchall()
 

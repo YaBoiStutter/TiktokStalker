@@ -224,9 +224,13 @@ def accounts_ctx(request: Request) -> dict:
     busy = {}
     for u, kind in worker.busy:
         busy.setdefault(u, []).append(kind)
-    # Recording / live accounts first, paused ones last, otherwise alphabetical.
-    accts = sorted(db.accounts(), key=lambda a: (
-        a["username"] not in worker.recordings, not a["is_live"], not a["enabled"], a["username"]))
+    # Recording / live accounts first, paused ones last, otherwise whoever posted most recently.
+    latest = db.latest_uploads()
+    accts = db.accounts()
+    for a in accts:
+        a["latest"] = latest.get(a["username"], 0)
+    accts.sort(key=lambda a: (
+        a["username"] not in worker.recordings, not a["is_live"], not a["enabled"], -a["latest"], a["username"]))
     try:
         per = max(5, int(float(db.settings().get("per_page") or 25)))
     except ValueError:

@@ -71,6 +71,7 @@
       <td class="small" style="white-space:nowrap">
         {{ a.n_posts }} posts<br>{{ a.n_stories }} stories<br>{{ a.n_lives }} lives
         <div class="size"><b>{{ a.bytes|size }}</b></div>
+        {% if a.latest %}<div class="grey" title="When their newest saved post or story went up on TikTok">newest {{ a.latest|ago }}</div>{% endif %}
       </td>
       <td class="actions">
         <form method="post" action="/accounts/{{ a.username }}/check"><button>Check now</button></form>
