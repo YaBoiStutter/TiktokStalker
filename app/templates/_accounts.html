@@ -56,7 +56,7 @@
       <td class="small">
         {% for field, label in [('do_posts', 'Posts'), ('do_stories', 'Stories'), ('do_lives', 'Lives')] %}
         <form method="post" action="/accounts/{{ a.username }}/toggle/{{ field }}" style="margin:0">
-          <label class="{{ '' if a[field] else 'opt-off' }}"><input type="checkbox" {{ 'checked' if a[field] }} onchange="this.form.submit()"> <span>{{ label }}</span></label>
+          <label class="{{ '' if a[field] else 'opt-off' }}"><input type="checkbox" {{ 'checked' if a[field] }} onchange="this.form.requestSubmit()"> <span>{{ label }}</span></label>
         </form>
         {% endfor %}
       </td>
