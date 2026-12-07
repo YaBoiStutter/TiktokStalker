@@ -41,7 +41,7 @@
     {% for a in accounts %}
     {% set b = busy.get(a.username, []) %}
     <tr class="{{ '' if a.enabled else 'off' }}">
-      <td><div class="acct">
+      <td class="who"><div class="acct">
         {% if a.username in avatars %}<img class="avatar" src="/avatar/{{ a.username }}" alt="" width="36" height="36" loading="lazy">
         {% else %}<span class="avatar blank">{{ a.username[0]|upper }}</span>{% endif %}
         <div>
@@ -73,12 +73,12 @@
         <div class="size"><b>{{ a.bytes|size }}</b></div>
         {% if a.latest %}<div class="grey" title="When their newest saved post or story went up on TikTok">newest {{ a.latest|ago }}</div>{% endif %}
       </td>
-      <td class="actions">
+      <td class="actions"><div class="btns">
         <form method="post" action="/accounts/{{ a.username }}/check"><button>Check now</button></form>
         <form method="post" action="/accounts/{{ a.username }}/backfill"><button title="Download their latest posts using the 'When adding an account' setting. Posts you already have are skipped.">Backfill</button></form>
         <form method="post" action="/accounts/{{ a.username }}/toggle/enabled"><button class="pause">{{ 'Pause' if a.enabled else 'Resume' }}</button></form>
         <form method="post" action="/accounts/{{ a.username }}/delete" onsubmit="return confirm('Stop watching @{{ a.username }}? Downloaded files are kept.')"><button class="danger">Delete</button></form>
-      </td>
+      </div></td>
     </tr>
     {% endfor %}
     </tbody>

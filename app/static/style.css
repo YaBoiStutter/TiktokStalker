@@ -225,7 +225,12 @@ td.opts { width: 6.5em; min-width: 6.5em; white-space: nowrap; }
 td.opts label span { display: inline-grid; }
 td.opts label span::after { content: attr(data-t); font-weight: bold; visibility: hidden; height: 0; overflow: hidden; }
 td.when { white-space: nowrap; min-width: 12.5em; }
-button.pause { min-width: 5.2em; }
+/* Account actions: a 2x2 grid of equal buttons so the table fits the box */
+td.actions .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+td.actions .btns form { display: block; margin: 0; }
+td.actions .btns button { width: 100%; }
+td.who { overflow-wrap: anywhere; }
+#accounts .section { overflow-x: auto; }  /* last resort on very narrow screens */
 /* Message after an in-place update */
 #toast { position: fixed; left: 50%; bottom: 18px; transform: translate(-50%, 12px); z-index: 10; width: max-content; max-width: 90vw;
          background: #ffffcc; border: 1px solid #cc9; box-shadow: 2px 2px 0 rgba(0,0,0,.35); padding: 6px 12px;

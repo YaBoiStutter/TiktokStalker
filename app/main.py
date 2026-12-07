@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
 import io
 import logging
@@ -77,6 +78,8 @@ def hms(seconds: float) -> str:
 templates.env.filters["ago"] = ago
 templates.env.filters["size"] = stats.size
 templates.env.filters["hms"] = hms
+# Changes whenever style.css does, so browsers never keep an old copy after an update.
+templates.env.globals["css_v"] = hashlib.md5((HERE / "static" / "style.css").read_bytes()).hexdigest()[:10]
 
 
 def authed(request: Request) -> bool:
