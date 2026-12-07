@@ -59,6 +59,19 @@
   setInterval(tick, 1000);
   setInterval(refresh, 5000);
 })();
+// Buttons post and reload the page: come back to the same scroll position instead of the top.
+(function () {
+  var KEY = "scroll";
+  document.addEventListener("submit", function (e) {
+    if (e.defaultPrevented || (e.target.method || "").toLowerCase() !== "post") return;
+    sessionStorage.setItem(KEY, JSON.stringify({path: location.pathname, y: window.scrollY}));
+  });
+  try {
+    var s = JSON.parse(sessionStorage.getItem(KEY) || "null");
+    sessionStorage.removeItem(KEY);
+    if (s && s.path === location.pathname) window.scrollTo(0, s.y);
+  } catch (e) {}
+})();
 </script>
 {% endblock %}
 {% block scripts %}{% endblock %}
