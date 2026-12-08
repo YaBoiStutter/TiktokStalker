@@ -137,9 +137,22 @@ LIVE_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
            "Chrome/131.0.0.0 Safari/537.36")
 
 
-async def live_stream_url(s: AsyncSession, room_id: str) -> tuple[str, str]:
-    """Best video stream (FLV preferred) for a live room, straight from TikTok's webcast API.
-    Returns (url, quality label such as "1080p" or "source")."""
+def cookie_header() -> str:
+    """The TikTok cookies from cookies.txt as one Cookie header (for ffmpeg), or "" if there are none."""
+    if not has_cookies():
+        return ""
+    try:
+        jar = MozillaCookieJar(str(config.COOKIES_PATH))
+        jar.load(ignore_discard=True, ignore_expires=True)
+        return "; ".join(f"{c.name}={c.value}" for c in jar if "tiktok" in c.domain)
+    except Exception as e:
+        log.warning("could not load cookies.txt: %s", e)
+        return ""
+
+
+async def live_stream_urls(s: AsyncSession, room_id: str) -> list[tuple[str, str]]:
+    """Every video stream TikTok offers for a live room, best first (FLV before HLS at the same
+    quality), straight from TikTok's webcast API. Each is (url, quality label)."""
     r = await s.get("https://webcast.tiktok.com/webcast/room/info/", params={"aid": "1988", "room_id": room_id})
     try:
         d = r.json()
@@ -179,8 +192,12 @@ async def live_stream_url(s: AsyncSession, room_id: str) -> tuple[str, str]:
             found.append((rank["origin"] - 1, 0, su[key], "source"))
     if not found:
         raise TikTokError("live room info: no stream URLs")
-    best = max(found)
-    return best[2], best[3]
+    out, seen = [], set()
+    for _, _, url, label in sorted(found, reverse=True):
+        if url not in seen:
+            seen.add(url)
+            out.append((url, label))
+    return out
 
 
 async def story_items(s: AsyncSession, user_id: str) -> list[dict]:

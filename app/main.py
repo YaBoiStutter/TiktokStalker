@@ -143,6 +143,7 @@ def live_ctx() -> list[dict]:
             continue
         meta = worker.live_meta.get(u, {})
         item = {"username": u, "avatar": u in avatars, "live_since": meta.get("started"),
+                "approx": meta.get("approx"),
                 "viewers": meta.get("viewers"), "checked": meta.get("checked")}
         if rec:
             secs = max(now - rec.started, 1)

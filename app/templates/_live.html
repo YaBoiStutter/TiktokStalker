@@ -15,7 +15,7 @@
       </div>
     </div>
     <table class="lv-kv">
-      <tr><td>Live for</td><td>{% if l.live_since %}<span data-since="{{ l.live_since }}">{{ (now - l.live_since)|hms }}</span>{% else %}<span class="grey">?</span>{% endif %}</td></tr>
+      <tr><td>Live for</td><td>{% if l.live_since %}{% if l.approx %}<span class="grey" title="TikTok hides when this live started, so this counts from when it was first seen">at least </span>{% endif %}<span data-since="{{ l.live_since }}">{{ (now - l.live_since)|hms }}</span>{% else %}<span class="grey">?</span>{% endif %}</td></tr>
       {% if l.viewers is not none %}<tr><td>Viewers</td><td>{{ '{:,}'.format(l.viewers) }}</td></tr>{% endif %}
       {% if l.recording %}
       <tr><td>Recording</td><td><span data-since="{{ l.rec_since }}">{{ (now - l.rec_since)|hms }}</span></td></tr>

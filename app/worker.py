@@ -432,8 +432,7 @@ class Worker:
         self.db.update_account(username, last_live=time.time(), is_live=int(info["is_live"]),
                                **({} if failing else {"last_error": None}))
         if info["is_live"]:
-            self.live_meta[username] = {"started": info.get("live_started"), "viewers": info.get("viewers"),
-                                        "checked": time.time()}
+            self._set_live_meta(username, info)
         else:
             self.live_meta.pop(username, None)
         if not info["is_live"]:
@@ -457,39 +456,69 @@ class Worker:
         async with tiktok.new_session(s["proxy"]) as sess:
             info = await tiktok.room_info(sess, username)
         if info["is_live"]:
-            self.live_meta[username] = {"started": info.get("live_started"), "viewers": info.get("viewers"),
-                                        "checked": time.time()}
+            self._set_live_meta(username, info)
+
+    def _set_live_meta(self, username: str, info: dict) -> None:
+        """Details for the "Currently LIVE" box. TikTok hides the start time and viewer count of 18+
+        lives from logged-out requests; then count from when we first saw the broadcast instead."""
+        prev = self.live_meta.get(username) or {}
+        started, viewers = info.get("live_started"), info.get("viewers")
+        approx = not started
+        if approx:
+            same = prev.get("room") == info.get("room_id")
+            started = prev.get("started") if same and prev.get("started") else time.time()
+            viewers = None  # reported as 0, which isn't true
+        self.live_meta[username] = {"started": started, "approx": approx, "viewers": viewers,
+                                    "checked": time.time(), "room": info.get("room_id")}
 
     async def _record(self, rec: Recording) -> None:
         u = rec.username
         s = self.db.settings()
         kept = 0
+        # Same broadcast we already failed on: keep retrying, but don't fill the log every time.
+        quiet = self.live_fail.get(u) == rec.room_id
         try:
             try:
-                cmd = await self._recorder_cmd(rec, s["proxy"])
+                plans = await self._recorder_plans(rec, s["proxy"])
             except tiktok.TikTokError as e:
-                if self.live_fail.get(u) != rec.room_id:
+                if not quiet:
                     log.warning("[%s] live: can't record: %s", u, e)
-                self.live_fail[u] = rec.room_id or ""
-                if self.db.account(u):
-                    self.db.update_account(u, last_error=f"live: {e}"[:300], error_at=time.time())
+                self._live_failed(u, rec, f"live: {e}")
                 return
-            self.live_fail.pop(u, None)
-            rec.proc = await asyncio.create_subprocess_exec(
-                *cmd, env=tiktok.ytdlp_env(),
-                stdin=asyncio.subprocess.PIPE if cmd[0] != sys.executable else asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-                start_new_session=True,  # own process group, so STOP reaches ffmpeg too
-                preexec_fn=_default_signals,
-            )
-            assert rec.proc.stdout
-            async for raw in rec.proc.stdout:
-                line = raw.decode(errors="replace").strip()
-                if line.startswith("ERROR") or (line and cmd[0] != sys.executable):
-                    log.warning("[%s] live: %s", u, line[:300])
-            code = await rec.proc.wait()
-            log.info("[%s] recording ended (exit %s, %.0f min, %.1f MB)", u, code,
-                     (time.time() - rec.started) / 60, rec.size() / 1e6)
+            problem = ""
+            for n, (how, cmd) in enumerate(plans):
+                if rec.stopping:
+                    problem = ""
+                    break
+                began = time.time()
+                code, errors = await self._run_recorder(rec, cmd, quiet)
+                if rec.stopping or rec.size() >= 200_000:
+                    problem = ""
+                    log.info("[%s] recording ended (exit %s, %.0f min, %.1f MB)", u, code,
+                             (time.time() - rec.started) / 60, rec.size() / 1e6)
+                    break
+                problem = errors[-1] if errors else f"exit {code}"
+                if time.time() - began > 20:  # connected but no video ever arrived: not a refusal
+                    problem = errors[-1] if errors else "no video arrived from the stream"
+                    for p in rec.stem.parent.glob(rec.stem.name + ".*"):
+                        p.unlink(missing_ok=True)
+                    break
+                for p in rec.stem.parent.glob(rec.stem.name + ".*"):  # a few bytes from the failed try
+                    p.unlink(missing_ok=True)
+                if n + 1 < len(plans) and not quiet:
+                    log.info("[%s] live: %s didn't work (%s) - trying %s", u, how, problem[:120], plans[n + 1][0])
+            if problem:
+                if "403" in problem or "Forbidden" in problem:
+                    msg = ("TikTok's video server refused the stream (403 Forbidden). This happens with some "
+                           "18+ lives: check the cookies in Settings are from an 18+ account that can watch "
+                           "this live. Retrying every few minutes.")
+                else:
+                    msg = f"the stream stopped straight away ({problem[:160]}). Retrying every few minutes."
+                if not quiet:
+                    log.warning("[%s] live: couldn't record: %s", u, msg)
+                self._live_failed(u, rec, f"live: {msg}")
+            else:
+                self.live_fail.pop(u, None)
             files = [p for p in rec.stem.parent.glob(rec.stem.name + ".*") if p.is_file()]
             for p in files:
                 if p.stat().st_size < 200_000:  # aborted start, nothing useful
@@ -512,57 +541,127 @@ class Worker:
                 self.db.update_account(u, next_live=nxt)
             self.poke()
 
-    async def _recorder_cmd(self, rec: Recording, proxy: str) -> list[str]:
-        """Ask yt-dlp for the live stream's URL (a few seconds), then record it with ffmpeg alone.
+    def _live_failed(self, u: str, rec: Recording, error: str) -> None:
+        """Remember we couldn't record this broadcast, and say why on the account and in the live box."""
+        self.live_fail[u] = rec.room_id or ""
+        if self.db.account(u):
+            self.db.update_account(u, last_error=error[:300], error_at=time.time())
 
-        Keeping yt-dlp running for the whole live would cost ~55 MB of RAM per recording just to
-        babysit ffmpeg. SOCKS proxies aren't supported by ffmpeg, so those keep the old way.
+    async def _run_recorder(self, rec: Recording, cmd: list[str], quiet: bool) -> tuple[int, list[str]]:
+        """Run one recorder process to the end. Returns (exit code, its error lines)."""
+        u = rec.username
+        is_ytdlp = cmd[0] == sys.executable
+        rec.proc = await asyncio.create_subprocess_exec(
+            *cmd, env=tiktok.ytdlp_env(),
+            stdin=asyncio.subprocess.DEVNULL if is_ytdlp else asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+            start_new_session=True,  # own process group, so STOP reaches ffmpeg too
+            preexec_fn=_default_signals,
+        )
+        errors: list[str] = []
+        began = time.time()
+        held: list[str] = []  # lines from the first few seconds: dropped if this try is refused outright
+        assert rec.proc.stdout
+        async for raw in rec.proc.stdout:
+            line = raw.decode(errors="replace").strip()
+            if line.startswith("ERROR") or (line and not is_ytdlp):
+                errors.append(line.removeprefix("ERROR: "))
+                if quiet:
+                    continue
+                if time.time() - began < 5:
+                    held.append(line)
+                else:
+                    for h in held:
+                        log.warning("[%s] live: %s", u, h[:300])
+                    held.clear()
+                    log.warning("[%s] live: %s", u, line[:300])
+        code = await rec.proc.wait()
+        if held and (rec.size() >= 200_000 or time.time() - began >= 5):
+            for h in held:  # it did run: keep its early messages
+                log.warning("[%s] live: %s", u, h[:300])
+        return code, errors
+
+    async def _recorder_plans(self, rec: Recording, proxy: str) -> list[tuple[str, list[str]]]:
+        """Ways to record this live, best first. Each fails within a second if TikTok refuses it,
+        and the next is tried: the best stream with ffmpeg, then (for 18+ lives) with the cookies,
+        then the other stream format, then yt-dlp doing the recording itself.
+
+        ffmpeg alone is preferred: keeping yt-dlp running for the whole live costs ~55 MB of RAM per
+        recording just to babysit ffmpeg. SOCKS proxies aren't supported by ffmpeg, so those use yt-dlp.
         """
         url_tpl = f"https://www.tiktok.com/@{rec.username}/live"
         fmt = ["-f", "b[vcodec!=?none]"]  # never the audio-only stream
         ffmpeg = shutil.which("ffmpeg")
+        login = False
+
+        def via_ytdlp(with_login: bool) -> tuple[str, list[str]]:
+            return ("yt-dlp" + (" with your cookies" if with_login and tiktok.has_cookies() else ""),
+                    [*tiktok.ytdlp_cmd(proxy, with_login), "--no-part", *fmt, "-o", f"{rec.stem}.%(ext)s", url_tpl])
+
         if not ffmpeg or (proxy and not proxy.startswith("http")):
-            return [*tiktok.ytdlp_cmd(proxy), "--no-part", *fmt, "-o", f"{rec.stem}.%(ext)s", url_tpl]
-        stream, headers = None, {"User-Agent": tiktok.LIVE_UA, "Referer": "https://www.tiktok.com/"}
+            return [via_ytdlp(False)]
+        streams: list[tuple[str, str]] = []
+        headers = {"User-Agent": tiktok.LIVE_UA, "Referer": "https://www.tiktok.com/",
+                   "Origin": "https://www.tiktok.com"}
         if rec.room_id:
             # Our own lookup: one HTTP request, and it uses the room id we already have.
             try:
                 try:
                     async with tiktok.new_session(proxy) as sess:
-                        stream, rec.quality = await tiktok.live_stream_url(sess, rec.room_id)
+                        streams = await tiktok.live_stream_urls(sess, rec.room_id)
                 except tiktok.LoginRequired:
                     if not tiktok.has_cookies():
                         raise
                     # 18+ / logged-in-only live: this is the one place lives use the cookies.
+                    login = True
                     async with tiktok.new_session(proxy, login=True) as sess:
-                        stream, rec.quality = await tiktok.live_stream_url(sess, rec.room_id)
+                        streams = await tiktok.live_stream_urls(sess, rec.room_id)
             except tiktok.LoginRequired:
                 raise
             except Exception as e:
                 log.info("[%s] live: direct stream lookup failed (%s), asking yt-dlp", rec.username, e)
-        if not stream:
+        if not streams:
             code, out, errors = await tiktok.run_ytdlp(
                 [*fmt, "--print", "%(url)s", "--print", "%(http_headers)j", url_tpl], rec.username, proxy,
                 raw=True)
             if code != 0 or len(out) < 2 or not out[-2].startswith("http"):
                 err = errors[-1] if errors else f"yt-dlp exit {code}"
                 raise tiktok.TikTokError(f"could not get the stream URL: {err.removeprefix('ERROR: ')}"[:300])
-            stream, headers = out[-2], json.loads(out[-1] or "{}")
-        cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]  # no -nostdin: STOP sends 'q'
+            streams = [(out[-2], "")]
+            headers = json.loads(out[-1] or "{}") or headers
+        rec.quality = streams[0][1] or None
 
-        if headers.get("User-Agent"):
-            cmd += ["-user_agent", headers["User-Agent"]]
-        extra = "".join(f"{k}: {v}\r\n" for k, v in headers.items() if k != "User-Agent")
-        if extra:
-            cmd += ["-headers", extra]
-        if proxy:
-            cmd += ["-http_proxy", proxy]
-        if ".m3u8" not in stream:
-            cmd += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
-        # Give up if the CDN goes silent for 30 s (stream ended without closing the connection).
-        cmd += ["-rw_timeout", "30000000", "-i", stream, "-map", "0:v?", "-map", "0:a?", "-c", "copy",
-                "-f", "mpegts", f"{rec.stem}.ts"]
-        return cmd
+        def ffmpeg_cmd(stream: str, cookie: str = "") -> list[str]:
+            cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]  # no -nostdin: STOP sends 'q'
+            if headers.get("User-Agent"):
+                cmd += ["-user_agent", headers["User-Agent"]]
+            extra = "".join(f"{k}: {v}\r\n" for k, v in headers.items() if k != "User-Agent")
+            if cookie:
+                extra += f"Cookie: {cookie}\r\n"
+            if extra:
+                cmd += ["-headers", extra]
+            if proxy:
+                cmd += ["-http_proxy", proxy]
+            if ".m3u8" not in stream:
+                cmd += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
+            # Give up if the CDN goes silent for 30 s (stream ended without closing the connection).
+            cmd += ["-rw_timeout", "30000000", "-i", stream, "-map", "0:v?", "-map", "0:a?", "-c", "copy",
+                    "-f", "mpegts", f"{rec.stem}.ts"]
+            return cmd
+
+        def fmt_name(url: str) -> str:
+            return "HLS" if ".m3u8" in url else "FLV"
+
+        best = streams[0][0]
+        plans = [(f"the {fmt_name(best)} stream", ffmpeg_cmd(best))]
+        cookie = tiktok.cookie_header() if login else ""
+        if cookie:
+            plans.append((f"the {fmt_name(best)} stream with your cookies", ffmpeg_cmd(best, cookie)))
+        other = next((url for url, _ in streams if fmt_name(url) != fmt_name(best)), None)
+        if other:
+            plans.append((f"the {fmt_name(other)} stream", ffmpeg_cmd(other, cookie)))
+        plans.append(via_ytdlp(login))
+        return plans
 
     async def _finalise(self, src: Path, remux: bool) -> None:
         """Lives are recorded as MPEG-TS (crash-safe); the SOCKS-proxy fallback via yt-dlp may leave
