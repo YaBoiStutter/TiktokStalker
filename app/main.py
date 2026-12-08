@@ -11,21 +11,21 @@ import time
 import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
-from . import config, holidays, logbuf, stats
+from . import config, holidays, logbuf, media, stats
 from .db import DB
 from .tiktok import normalize_username
-from .worker import Worker, avatar_path
+from .worker import Worker, avatar_path, scan_user
 
 log = logging.getLogger("web")
 HERE = Path(__file__).parent
@@ -75,9 +75,35 @@ def hms(seconds: float) -> str:
     return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}"
 
 
+def duration(seconds) -> str:
+    """Video length: 0:15, 3:07, 1:02:33."""
+    if seconds is None:
+        return ""
+    s = int(round(float(seconds)))
+    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
+
+
+def resolution(info: dict | None) -> str:
+    if not info or not info.get("width") or not info.get("height"):
+        return ""
+    return f"{min(info['width'], info['height'])}p"
+
+
+def day(ts) -> str:
+    return time.strftime("%-d %b %Y", time.localtime(float(ts))) if ts else ""
+
+
+def stamp(ts) -> str:
+    return time.strftime("%-d %b %Y, %H:%M", time.localtime(float(ts))) if ts else ""
+
+
 templates.env.filters["ago"] = ago
 templates.env.filters["size"] = stats.size
 templates.env.filters["hms"] = hms
+templates.env.filters["duration"] = duration
+templates.env.filters["resolution"] = resolution
+templates.env.filters["day"] = day
+templates.env.filters["stamp"] = stamp
 # Changes whenever style.css does, so browsers never keep an old copy after an update.
 templates.env.globals["css_v"] = hashlib.md5((HERE / "static" / "style.css").read_bytes()).hexdigest()[:10]
 
@@ -155,6 +181,11 @@ def back(to: str = "/") -> RedirectResponse:
 def home(request: Request, msg: str | None = None) -> RedirectResponse:
     """Back to the accounts list, on the page the button was pressed from."""
     ref = urlparse(request.headers.get("referer") or "")
+    if ref.path.startswith("/u/"):  # pressed on an account's own page: go back there
+        q = {k: v[0] for k, v in parse_qs(ref.query).items() if k in ("kind", "page")}
+        if msg:
+            q["msg"] = msg
+        return back(ref.path + ("?" + urlencode(q) if q else ""))
     page_no = (parse_qs(ref.query).get("page") or [""])[0] if ref.path == "/" else ""
     q = {k: v for k, v in (("page", page_no if page_no.isdigit() and page_no != "1" else ""), ("msg", msg)) if v}
     return back("/" + ("?" + urlencode(q) if q else ""))
@@ -443,6 +474,175 @@ async def export_backup(request: Request):
         z.writestr("RESTORE.txt", RESTORE_TXT.format(when=time.strftime("%Y-%m-%d %H:%M")))
     log.info("backup exported%s", " (with cookies)" if request.query_params.get("cookies") else "")
     return _download(buf.getvalue(), f"tiktokstalker-backup-{stamp}.zip", "application/zip")
+
+
+# ------------------------------------------------------ account page ----
+ITEMS_PER_PAGE = 40
+KINDS = [("posts", "Posts"), ("stories", "Stories"), ("lives", "Lives")]
+COUNT_FIELD = {"posts": "n_posts", "stories": "n_stories", "lives": "n_lives"}
+
+
+def user_items(username: str) -> list[dict]:
+    """Saved items for one account, minus any live that's still being recorded."""
+    busy = {r.stem.name for r in worker.recordings.values()}
+    return [g for g in media.items(db, username) if not (g["kind"] == "lives" and g["key"] in busy)]
+
+
+def tiktok_url(username: str, it: dict) -> str | None:
+    if it["kind"] != "posts" or not it["id"]:
+        return None
+    return f"https://www.tiktok.com/@{username}/{'photo' if it['type'] == 'photos' else 'video'}/{it['id']}"
+
+
+def page_slice(request: Request, items: list[dict]) -> tuple[list[dict], int, int]:
+    pages = max(1, -(-len(items) // ITEMS_PER_PAGE))
+    try:
+        n = min(pages, max(1, int(request.query_params.get("page", "1"))))
+    except ValueError:
+        n = 1
+    return items[(n - 1) * ITEMS_PER_PAGE: n * ITEMS_PER_PAGE], n, pages
+
+
+def user_summary(username: str, items: list[dict]) -> dict:
+    counts = {k: sum(1 for g in items if g["kind"] == k) for k, _ in KINDS}
+    posts = [g for g in items if g["kind"] == "posts"]
+    total = sum(g["bytes"] for g in items)
+    return {
+        "counts": counts,
+        "tiles": [
+            ("Posts", counts["posts"]),
+            ("Stories", counts["stories"]),
+            ("Lives", counts["lives"]),
+            ("Space used", stats.size(total)),
+            ("Newest post", ago(posts[0]["ts"]) if posts else "-"),
+            ("Oldest saved post", day(posts[-1]["ts"]) if posts else "-"),
+            ("Average post", stats.size(sum(g["bytes"] for g in posts) / len(posts)) if posts else "-"),
+            ("Last download", ago(max(g["downloaded"] for g in items)) if items else "-"),
+        ],
+    }
+
+
+def _user_kind(request: Request, counts: dict) -> str:
+    kind = request.query_params.get("kind")
+    if kind not in counts:
+        kind = next((k for k, _ in KINDS if counts[k]), "posts")
+    return kind
+
+
+@route("/u/{username}")
+async def user_page(request: Request):
+    username = normalize_username(request.path_params["username"])
+    a = db.account(username) if username else None
+    items = user_items(username) if username else []
+    if not a and not items:
+        return home(request, f"There's nothing saved for @{username}.")
+    summary = user_summary(username, items)
+    kind = _user_kind(request, summary["counts"])
+    shown, page_no, pages = page_slice(request, [g for g in items if g["kind"] == kind])
+    info = media.known(db, [g["primary"] for g in shown])
+    play = []
+    for g in shown:
+        g["info"] = info.get(g["primary"])
+        g["tiktok"] = tiktok_url(username, g)
+        play.append({
+            "type": g["type"], "src": "/file/" + quote(g["primary"]),
+            "images": ["/file/" + quote(p) for p in g["images"]] if g["type"] == "photos" else [],
+            "ts_file": g["primary"].endswith(".ts"), "tiktok": g["tiktok"],
+            "title": stamp(g["ts"]), "kind": kind,
+        })
+    try:
+        has_avatar = avatar_path(username).exists()
+    except OSError:
+        has_avatar = False
+    return page(request, "user.html", username=username, a=a, kind=kind, kinds=KINDS, items=shown,
+                page_no=page_no, pages=pages, play=play, has_avatar=has_avatar,
+                msg=request.query_params.get("msg"), **summary)
+
+
+@route("/u/{username}/info")
+async def user_info(request: Request):
+    """Length and resolution for the items on one page of the grid (worked out now if needed)."""
+    username = normalize_username(request.path_params["username"])
+    items = user_items(username) if username else []
+    kind = _user_kind(request, {k: 1 for k, _ in KINDS})
+    shown, _, _ = page_slice(request, [g for g in items if g["kind"] == kind])
+    todo = [g for g in shown if g["type"] != "other"]
+    infos = await asyncio.gather(*(media.ensure(db, g["primary"]) for g in todo), return_exceptions=True)
+    out = {}
+    for g, i in zip(todo, infos):
+        if isinstance(i, dict):
+            out[g["key"]] = {"dur": duration(i.get("duration")), "res": resolution(i)}
+    return JSONResponse(out)
+
+
+def _saved_file(rel: str) -> Path | None:
+    """Only serve files the app itself indexed under the downloads folder."""
+    if not rel or not db.conn.execute("SELECT 1 FROM files WHERE path = ?", (rel,)).fetchone():
+        return None
+    p = config.DOWNLOAD_DIR / rel
+    return p if p.is_file() else None
+
+
+@route("/file/{path:path}")
+async def saved_file(request: Request):
+    p = _saved_file(request.path_params["path"])
+    if not p:
+        return Response(status_code=404)
+    return FileResponse(p, headers={"Cache-Control": "private, max-age=3600"})
+
+
+@route("/thumb/{path:path}")
+async def thumb(request: Request):
+    rel = request.path_params["path"]
+    if not _saved_file(rel):
+        return Response(status_code=404)
+    await media.ensure(db, rel)
+    t = media.thumb_path(rel)
+    if not t.exists():
+        return Response(status_code=404)
+    return FileResponse(t, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=604800"})
+
+
+@route("/u/{username}/delete", "POST")
+async def delete_item(request: Request):
+    username = normalize_username(request.path_params["username"])
+    form = await request.form()
+    kind, key = form.get("kind"), form.get("key")
+    it = next((g for g in user_items(username) if g["kind"] == kind and g["key"] == key), None) if username else None
+    if not it:
+        return JSONResponse({"ok": False, "msg": "That's already gone."}, status_code=404)
+    for rel in it["files"]:
+        try:
+            (config.DOWNLOAD_DIR / rel).unlink(missing_ok=True)
+        except OSError as e:
+            log.warning("[%s] couldn't delete %s: %s", username, rel, e)
+            return JSONResponse({"ok": False, "msg": f"Couldn't delete it: {e.strerror}"}, status_code=500)
+        media.drop(db, rel)
+    # Remember it, so the normal checks don't download it again (a Backfill still will).
+    if kind == "posts" and it["id"]:
+        line = f"tiktok {it['id']}"
+        try:
+            have = line in config.ARCHIVE_PATH.read_text().splitlines()
+        except OSError:
+            have = False
+        if not have:
+            with open(config.ARCHIVE_PATH, "a") as f:
+                f.write(line + "\n")
+    elif kind == "stories" and it["id"]:
+        db.mark_seen(username, "story", it["id"])
+    if db.account(username):
+        db.conn.execute(f"UPDATE accounts SET {COUNT_FIELD[kind]} = MAX(0, {COUNT_FIELD[kind]} - 1) "
+                        "WHERE username = ?", (username,))
+        await worker._measure(username)
+    else:
+        db.replace_files(await asyncio.to_thread(scan_user, username), username)
+    log.info("[%s] deleted %s %s from the account page", username, kind.rstrip("s"), key)
+    summary = user_summary(username, user_items(username))
+    msg = {"posts": "Deleted. It won't be downloaded again unless you press Backfill.",
+           "stories": "Deleted. It won't be downloaded again.",
+           "lives": "Recording deleted."}[kind]
+    return JSONResponse({"ok": True, "msg": msg, "counts": summary["counts"],
+                         "tiles": [v for _, v in summary["tiles"]]})
 
 
 @route("/stats")

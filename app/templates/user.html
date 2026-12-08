@@ -1,0 +1,241 @@
+{% extends "base.html" %}
+{% block title %}@{{ username }} - TikTok Stalker{% endblock %}
+
+{% macro pager() -%}
+{% if pages > 1 %}
+<div class="pager">
+  {% if page_no > 1 %}<a href="?kind={{ kind }}&page={{ page_no - 1 }}">&laquo; Prev</a>{% endif %}
+  {% for p in range(1, pages + 1) %}
+    {% if p == page_no %}<b>{{ p }}</b>
+    {% elif p == 1 or p == pages or (p - page_no)|abs <= 2 %}<a href="?kind={{ kind }}&page={{ p }}">{{ p }}</a>
+    {% elif (p - page_no)|abs == 3 %}<span class="gap">&hellip;</span>{% endif %}
+  {% endfor %}
+  {% if page_no < pages %}<a href="?kind={{ kind }}&page={{ page_no + 1 }}">Next &raquo;</a>{% endif %}
+</div>
+{% endif %}
+{%- endmacro %}
+
+{% block body %}
+<div class="crumbs"><a href="/">&laquo; All accounts</a></div>
+
+<div class="uhead">
+  <a class="uav" href="https://www.tiktok.com/@{{ username }}" target="_blank" rel="noopener noreferrer" title="Open @{{ username }} on TikTok">
+    {% if has_avatar %}<img class="avatar lg" src="/avatar/{{ username }}" alt="" width="72" height="72">
+    {% else %}<span class="avatar lg blank">{{ username[0]|upper }}</span>{% endif %}
+  </a>
+  <div class="uname">
+    <div class="uh"><b>@{{ username }}</b>
+      {% if a and a.is_live %}<span class="live">LIVE</span>{% endif %}
+      {% if not a %}<span class="grey small">(removed)</span>{% elif not a.enabled %}<span class="grey small">(paused)</span>{% endif %}
+    </div>
+    {% if a and a.nickname %}<div>{{ a.nickname }}</div>{% endif %}
+    <div class="grey small">
+      <a href="https://www.tiktok.com/@{{ username }}" target="_blank" rel="noopener noreferrer">tiktok.com/@{{ username }}&nbsp;&#8599;</a>
+      {% if a and a.added_at %} &middot; watching since {{ a.added_at|day }}{% endif %}
+      {% if a and a.needs_login %} &middot; private, uses login{% endif %}
+    </div>
+  </div>
+  {% if a %}
+  <div class="uact">
+    <form method="post" action="/accounts/{{ username }}/check"><button>Check now</button></form>
+    <form method="post" action="/accounts/{{ username }}/backfill"><button title="Download their latest posts using the 'When adding an account' setting, including any you deleted here. Posts you already have are skipped.">Backfill</button></form>
+  </div>
+  {% endif %}
+</div>
+
+<h2>Overview</h2>
+<div class="section">
+  <div class="tiles four" id="tiles">
+    {% for label, value in tiles %}<div class="tile"><div class="tl">{{ label }}</div><div class="tv">{{ value }}</div></div>{% endfor %}
+  </div>
+</div>
+
+<div class="subtabs" role="tablist">
+  {% for k, label in kinds %}
+  <a href="?kind={{ k }}" class="{{ 'on' if k == kind }}" role="tab" aria-selected="{{ 'true' if k == kind else 'false' }}">{{ label }} <span class="n" data-count="{{ k }}">{{ counts[k] }}</span></a>
+  {% endfor %}
+</div>
+<div class="section tabbed">
+  {{ pager() }}
+  {% if not items %}
+  <p class="grey empty-grid">No {{ kind }} saved{% if kind == 'stories' %} - stories are saved as they're posted, and vanish from TikTok after 24 hours{% elif kind == 'lives' %} - lives are recorded while they happen{% endif %}.</p>
+  {% else %}
+  <div class="mgrid" id="mgrid">
+    {% for it in items %}
+    <div class="card" data-kind="{{ it.kind }}" data-key="{{ it.key }}" data-i="{{ loop.index0 }}">
+      <button type="button" class="thumb" aria-label="{{ 'View' if it.type == 'photos' else 'Play' }} {{ it.kind[:-1] if it.kind != 'stories' else 'story' }} from {{ it.ts|stamp }}">
+        {% if it.type != 'other' %}<img src="/thumb/{{ it.primary|urlencode }}" alt="" loading="lazy" decoding="async">{% endif %}
+        {% if it.type == 'photos' %}<span class="badge">{{ it.images|length }} photo{{ 's' if it.images|length != 1 }}</span>
+        {% elif it.type == 'video' %}<span class="badge dur{{ '' if it.info else ' pending' }}">{{ it.info.duration|duration if it.info else '' }}</span>{% endif %}
+      </button>
+      <div class="cmeta">
+        <div title="{{ it.ts|stamp }}"><b>{{ it.ts|day }}</b></div>
+        <div class="grey">{{ it.ts|ago }}</div>
+        <div class="grey">{{ it.bytes|size }}<span class="res">{% if it.info and it.info|resolution %} &middot; {{ it.info|resolution }}{% endif %}</span></div>
+      </div>
+      <div class="cbtns">
+        {% if it.tiktok %}<a href="{{ it.tiktok }}" target="_blank" rel="noopener noreferrer" title="Open this post on TikTok">TikTok&nbsp;&#8599;</a>{% else %}<span></span>{% endif %}
+        <button type="button" class="del danger" title="Delete the saved file{{ 's' if it.files|length > 1 }}">Delete</button>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {{ pager() }}
+</div>
+
+<div id="lb" class="lb" hidden>
+  <div class="lb-win" role="dialog" aria-modal="true" aria-labelledby="lb-title">
+    <div class="lb-bar">
+      <span id="lb-title"></span>
+      <span class="lb-ctl">
+        <a id="lb-tt" target="_blank" rel="noopener noreferrer">TikTok&nbsp;&#8599;</a>
+        <a id="lb-dl" download>Download</a>
+        <button type="button" id="lb-x" aria-label="Close">&times;</button>
+      </span>
+    </div>
+    <div class="lb-body">
+      <button type="button" class="lb-nav prev" id="lb-prev" aria-label="Previous">&lsaquo;</button>
+      <div id="lb-stage" class="lb-stage"></div>
+      <button type="button" class="lb-nav next" id="lb-next" aria-label="Next">&rsaquo;</button>
+    </div>
+    <div class="lb-foot" id="lb-foot"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const USER = {{ username|tojson }}, KIND = {{ kind|tojson }}, PAGE = {{ page_no }};
+  const ITEMS = {{ play|tojson }};
+  const grid = document.getElementById("mgrid");
+  {% if msg %}toast({{ msg|tojson }});{% endif %}
+
+  // Thumbnails fade in once loaded; a grey "no preview" if there isn't one.
+  document.querySelectorAll(".thumb img").forEach(img => {
+    const done = () => img.parentNode.classList.add(img.naturalWidth ? "ready" : "noimg");
+    if (img.complete) done(); else { img.addEventListener("load", done); img.addEventListener("error", done); }
+  });
+  document.querySelectorAll(".thumb:not(:has(img))").forEach(b => b.classList.add("noimg"));
+
+  // Lengths/resolutions not worked out yet: ask once for this page, fill them in.
+  if (document.querySelector(".dur.pending")) {
+    fetch(`/u/${encodeURIComponent(USER)}/info?kind=${KIND}&page=${PAGE}`, {credentials: "same-origin"})
+      .then(r => r.ok ? r.json() : {}).then(info => {
+        document.querySelectorAll(".card").forEach(card => {
+          const i = info[card.dataset.key];
+          if (!i) return;
+          const d = card.querySelector(".dur.pending");
+          if (d) { d.textContent = i.dur; d.classList.remove("pending"); }
+          const r = card.querySelector(".res");
+          if (r && i.res && !r.textContent.trim()) r.textContent = " · " + i.res;
+        });
+      }).catch(() => {});
+  }
+
+  // ---- viewer ----
+  const lb = document.getElementById("lb"), stage = document.getElementById("lb-stage");
+  const title = document.getElementById("lb-title"), foot = document.getElementById("lb-foot");
+  const dl = document.getElementById("lb-dl"), tt = document.getElementById("lb-tt");
+  let cur = -1, photo = 0, opener = null;
+
+  function live() { return ITEMS.map((it, i) => i).filter(i => !ITEMS[i].gone); }
+  function show() {
+    const it = ITEMS[cur];
+    stage.textContent = "";
+    let src = it.src;
+    if (it.type === "photos") {
+      src = it.images[photo];
+      const img = document.createElement("img");
+      img.src = src; img.alt = "Photo " + (photo + 1) + " of " + it.images.length;
+      stage.appendChild(img);
+    } else if (it.ts_file) {
+      const p = document.createElement("p");
+      p.className = "lb-msg";
+      p.textContent = "Browsers can't play .ts recordings. Use Download and open it in VLC, or turn on 'Convert lives to MP4' in Settings for future lives.";
+      stage.appendChild(p);
+    } else if (it.type === "video") {
+      const v = document.createElement("video");
+      v.src = src; v.controls = true; v.autoplay = true; v.playsInline = true; v.preload = "auto";
+      stage.appendChild(v);
+    } else {
+      const p = document.createElement("p"); p.className = "lb-msg"; p.textContent = "No preview for this file."; stage.appendChild(p);
+    }
+    title.textContent = it.title;
+    dl.href = src;
+    tt.hidden = !it.tiktok; if (it.tiktok) tt.href = it.tiktok;
+    const order = live(), pos = order.indexOf(cur) + 1;
+    foot.textContent = (it.type === "photos" ? `Photo ${photo + 1} of ${it.images.length} · ` : "") +
+      `${pos} of ${order.length} on this page · ← → to move, Esc to close`;
+  }
+  function open(i, from) {
+    cur = i; photo = 0; opener = from || null;
+    lb.hidden = false; document.body.classList.add("noscroll");
+    show();
+    document.getElementById("lb-x").focus({preventScroll: true});
+  }
+  function close() {
+    lb.hidden = true; stage.textContent = ""; document.body.classList.remove("noscroll");
+    if (opener) opener.focus({preventScroll: true});
+  }
+  function step(dir) {
+    const it = ITEMS[cur];
+    if (it.type === "photos" && photo + dir >= 0 && photo + dir < it.images.length) { photo += dir; return show(); }
+    const order = live(), pos = order.indexOf(cur);
+    const next = order[(pos + dir + order.length) % order.length];
+    if (next === undefined) return close();
+    cur = next; photo = dir < 0 && ITEMS[cur].type === "photos" ? ITEMS[cur].images.length - 1 : 0;
+    show();
+  }
+  document.getElementById("lb-x").addEventListener("click", close);
+  document.getElementById("lb-prev").addEventListener("click", () => step(-1));
+  document.getElementById("lb-next").addEventListener("click", () => step(1));
+  lb.addEventListener("click", e => { if (e.target === lb) close(); });
+  document.addEventListener("keydown", e => {
+    if (lb.hidden) return;
+    if (e.key === "Escape") close();
+    else if (e.key === "ArrowLeft") step(-1);
+    else if (e.key === "ArrowRight") step(1);
+  });
+
+  if (!grid) return;
+  grid.addEventListener("click", async e => {
+    const card = e.target.closest(".card");
+    if (!card) return;
+    if (e.target.closest(".thumb")) return open(+card.dataset.i, e.target.closest(".thumb"));
+    const del = e.target.closest(".del");
+    if (!del) return;
+    // First press arms the button, a second press within 3s deletes.
+    if (!del.classList.contains("armed")) {
+      del.classList.add("armed"); del.textContent = "Sure?";
+      clearTimeout(del._t);
+      del._t = setTimeout(() => { del.classList.remove("armed"); del.textContent = "Delete"; }, 3000);
+      return;
+    }
+    clearTimeout(del._t);
+    del.disabled = true; del.textContent = "Deleting…";
+    const body = new FormData(); body.set("kind", card.dataset.kind); body.set("key", card.dataset.key);
+    try {
+      const r = await fetch(`/u/${encodeURIComponent(USER)}/delete`, {method: "POST", body, credentials: "same-origin"});
+      const j = await r.json();
+      toast(j.msg);
+      if (!j.ok && r.status !== 404) { del.disabled = false; del.classList.remove("armed"); del.textContent = "Delete"; return; }
+      ITEMS[+card.dataset.i].gone = true;
+      card.classList.add("gone");
+      setTimeout(() => {
+        card.remove();
+        if (!grid.querySelector(".card")) location.reload();
+      }, 260);
+      if (j.counts) for (const k in j.counts) {
+        const el = document.querySelector(`[data-count="${k}"]`); if (el) el.textContent = j.counts[k];
+      }
+      if (j.tiles) document.querySelectorAll("#tiles .tv").forEach((el, i) => { if (j.tiles[i] !== undefined) el.textContent = j.tiles[i]; });
+    } catch (err) {
+      toast("Couldn't delete it - check the connection and try again.");
+      del.disabled = false; del.classList.remove("armed"); del.textContent = "Delete";
+    }
+  });
+})();
+</script>
+{% endblock %}

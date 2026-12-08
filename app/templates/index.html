@@ -59,14 +59,5 @@ content.addEventListener("submit", async (e) => {
   }
 });
 
-let toastTimer;
-function toast(text) {
-  let t = document.getElementById("toast");
-  if (!t) { t = document.createElement("div"); t.id = "toast"; t.setAttribute("role", "status"); document.body.appendChild(t); }
-  t.textContent = text;
-  t.classList.add("show");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove("show"), 5000);
-}
 </script>
 {% endblock %}

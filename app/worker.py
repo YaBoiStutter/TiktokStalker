@@ -19,7 +19,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import config, tiktok
+from . import config, media, tiktok
 from .db import DB
 
 log = logging.getLogger("worker")
@@ -297,6 +297,7 @@ class Worker:
             return rows
         rows = await asyncio.to_thread(scan)
         self.db.replace_files(rows)
+        media.prune(self.db)
         sizes: dict[str, int] = {}
         for r in rows:
             sizes[r[1]] = sizes.get(r[1], 0) + r[5]
@@ -309,6 +310,7 @@ class Worker:
         """Re-index one account's folder after it saved something."""
         rows = await asyncio.to_thread(scan_user, username)
         self.db.replace_files(rows, username)
+        self._spawn(media.warm(self.db, username))  # thumbnails for the new items, in the background
         size = sum(r[5] for r in rows)
         a = self.db.account(username)
         if a:

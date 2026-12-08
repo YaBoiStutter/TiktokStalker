@@ -101,7 +101,7 @@
     <tr><th>Account</th><th>Posts</th><th>Stories</th><th>Lives</th><th>Files</th><th>Size</th><th>Avg post</th><th>Avg live</th><th>Newest post</th><th>Last download</th></tr>
     {% for r in account_rows %}
     <tr class="{{ '' if r.enabled else 'off' }}">
-      <td>@{{ r.username }}{% if not r.watched %} <span class="grey small">(removed)</span>{% elif not r.enabled %} <span class="grey small">(paused)</span>{% endif %}{% if r.private %} <span class="grey small">private</span>{% endif %}{% if r.error %} <span class="err small">error</span>{% endif %}</td>
+      <td><a href="/u/{{ r.username }}">@{{ r.username }}</a>{% if not r.watched %} <span class="grey small">(removed)</span>{% elif not r.enabled %} <span class="grey small">(paused)</span>{% endif %}{% if r.private %} <span class="grey small">private</span>{% endif %}{% if r.error %} <span class="err small">error</span>{% endif %}</td>
       <td class="n">{{ r.posts }}</td><td class="n">{{ r.stories }}</td><td class="n">{{ r.lives }}</td><td class="n">{{ r.files }}</td>
       <td class="n"><b>{{ r.size }}</b></td><td class="n">{{ r.avg_post }}</td><td class="n">{{ r.avg_live }}</td>
       <td>{{ r.newest_post }}</td><td>{{ r.last_dl|ago }}</td>

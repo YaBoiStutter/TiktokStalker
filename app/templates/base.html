@@ -18,7 +18,7 @@
   </div>
   {% if holiday %}<div class="holiday">{% if holiday.theme == 'stgeorge' %}<span class="ico flag"></span>{% elif holiday.theme == 'easter' %}<span class="ico egg"></span>{% elif holiday.key == 'remembrance' %}<span class="ico poppy"></span>{% endif %}{{ holiday.text }}</div>{% endif %}
   <div class="tabs">
-    <a class="{{ 'on' if nav == 'index' }}" href="/">Accounts</a>
+    <a class="{{ 'on' if nav in ('index', 'user') }}" href="/">Accounts</a>
     <a class="{{ 'on' if nav == 'stats' }}" href="/stats">Stats</a>
     <a class="{{ 'on' if nav == 'settings' }}" href="/settings">Settings</a>
     <a class="{{ 'on' if nav == 'logs' }}" href="/logs">Logs</a>
@@ -59,6 +59,16 @@
   setInterval(tick, 1000);
   setInterval(refresh, 5000);
 })();
+// Small message that slides up at the bottom of the screen.
+var toastTimer;
+function toast(text) {
+  var t = document.getElementById("toast");
+  if (!t) { t = document.createElement("div"); t.id = "toast"; t.setAttribute("role", "status"); document.body.appendChild(t); }
+  t.textContent = text;
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { t.classList.remove("show"); }, 5000);
+}
 // Buttons post and reload the page: come back to the same scroll position instead of the top.
 (function () {
   var KEY = "scroll";

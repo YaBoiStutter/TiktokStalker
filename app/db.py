@@ -49,6 +49,13 @@ CREATE TABLE IF NOT EXISTS files (
     mtime    REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS files_by_user ON files (username);
+CREATE TABLE IF NOT EXISTS media (
+    path     TEXT PRIMARY KEY,
+    mtime    REAL,
+    duration REAL,
+    width    INTEGER,
+    height   INTEGER
+);
 """
 
 def _parse_ddl(schema: str) -> dict[str, list[tuple[str, str]]]:
