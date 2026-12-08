@@ -1,0 +1,19 @@
+{# Grid cards for the account page; also rendered on their own for infinite scroll. #}
+{% for it in items %}
+<div class="card" data-kind="{{ it.kind }}" data-key="{{ it.key }}" data-i="{{ offset + loop.index0 }}">
+  <button type="button" class="thumb" aria-label="{{ 'View' if it.type == 'photos' else 'Play' }} {{ it.kind[:-1] if it.kind != 'stories' else 'story' }} from {{ it.ts|stamp }}">
+    {% if it.type != 'other' %}<img src="/thumb/{{ it.primary|urlencode }}" alt="" loading="lazy" decoding="async">{% endif %}
+    {% if it.type == 'photos' %}<span class="badge">{{ it.images|length }} photo{{ 's' if it.images|length != 1 }}</span>
+    {% elif it.type == 'video' %}<span class="badge dur{{ '' if it.info else ' pending' }}">{{ it.info.duration|duration if it.info else '' }}</span>{% endif %}
+  </button>
+  <div class="cmeta">
+    <div title="{{ it.ts|stamp }}"><b>{{ it.ts|day }}</b></div>
+    <div class="grey">{{ it.ts|ago }}</div>
+    <div class="grey">{{ it.bytes|size }}<span class="res">{% if it.info and it.info|resolution %} &middot; {{ it.info|resolution }}{% endif %}</span></div>
+  </div>
+  <div class="cbtns">
+    {% if it.tiktok %}<a href="{{ it.tiktok }}" target="_blank" rel="noopener noreferrer" title="Open this post on TikTok">TikTok&nbsp;&#8599;</a>{% else %}<span></span>{% endif %}
+    <button type="button" class="del danger" title="Delete the saved file{{ 's' if it.files|length > 1 }}">Delete</button>
+  </div>
+</div>
+{% endfor %}

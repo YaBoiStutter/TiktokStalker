@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS accounts (
     n_lives       INTEGER NOT NULL DEFAULT 0,
     last_error    TEXT,
     error_at      REAL,
-    added_at      REAL
+    added_at      REAL,
+    post_limit    INTEGER
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS seen (
@@ -83,7 +84,7 @@ ACCOUNT_FIELDS = {
     "enabled", "do_posts", "do_stories", "do_lives", "user_id", "sec_uid", "nickname",
     "posts_initialized", "last_posts", "last_stories", "last_live", "next_posts",
     "next_stories", "next_live", "is_live", "n_posts", "n_stories", "n_lives",
-    "last_error", "error_at", "needs_login", "bytes",
+    "last_error", "error_at", "needs_login", "bytes", "post_limit",
 }
 
 

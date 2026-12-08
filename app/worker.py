@@ -60,6 +60,14 @@ def _default_signals() -> None:
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
 
 
+def post_limit(account: dict, settings: dict) -> int:
+    """How many of an account's latest posts a first run or Backfill fetches (0 = all of them).
+    Set per account on its page; otherwise the 'When adding an account' setting."""
+    if account.get("post_limit") is not None:
+        return max(0, int(account["post_limit"]))
+    return int(_f(settings, "initial_posts", 0))
+
+
 def avatar_path(username: str) -> Path:
     return config.AVATAR_DIR / f"{username}.img"
 
@@ -170,7 +178,7 @@ class Worker:
         self.wake.set()
 
     def backfill(self, username: str) -> bool:
-        """Download the latest N posts (N = 'initial posts' setting), skipping files already saved."""
+        """Download the latest N posts (see post_limit), skipping files already saved."""
         if (username, "posts") in self.busy:
             return False
         self._job(username, "posts", lambda u: self._check_posts(u, backfill=True))
@@ -609,7 +617,7 @@ class Worker:
                 pass
         first = not a["posts_initialized"]
         window = int(_f(s, "recent_window", 1))
-        limit = int(_f(s, "initial_posts", 0)) if (first or backfill) else window
+        limit = post_limit(a, s) if (first or backfill) else window
         # prefer the stable secUid form; the @url form needs a page scrape that breaks more often
         target = f"tiktokuser:{a['sec_uid']}" if a["sec_uid"] else f"https://www.tiktok.com/@{username}"
         posts_dir = user_dir(username, "posts")

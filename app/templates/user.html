@@ -1,19 +1,6 @@
 {% extends "base.html" %}
 {% block title %}@{{ username }} - TikTok Stalker{% endblock %}
 
-{% macro pager() -%}
-{% if pages > 1 %}
-<div class="pager">
-  {% if page_no > 1 %}<a href="?kind={{ kind }}&page={{ page_no - 1 }}">&laquo; Prev</a>{% endif %}
-  {% for p in range(1, pages + 1) %}
-    {% if p == page_no %}<b>{{ p }}</b>
-    {% elif p == 1 or p == pages or (p - page_no)|abs <= 2 %}<a href="?kind={{ kind }}&page={{ p }}">{{ p }}</a>
-    {% elif (p - page_no)|abs == 3 %}<span class="gap">&hellip;</span>{% endif %}
-  {% endfor %}
-  {% if page_no < pages %}<a href="?kind={{ kind }}&page={{ page_no + 1 }}">Next &raquo;</a>{% endif %}
-</div>
-{% endif %}
-{%- endmacro %}
 
 {% block body %}
 <div class="crumbs"><a href="/">&laquo; All accounts</a></div>
@@ -48,6 +35,15 @@
   <div class="tiles four" id="tiles">
     {% for label, value in tiles %}<div class="tile"><div class="tl">{{ label }}</div><div class="tv">{{ value }}</div></div>{% endfor %}
   </div>
+  {% if a %}
+  <form method="post" action="/u/{{ username }}/limit" class="limitrow">
+    <label for="limit">Video history:</label>
+    <span class="nowrap">keep the latest <input id="limit" name="limit" type="number" min="0" max="100000" step="1"
+      value="{{ a.post_limit if a.post_limit is not none else '' }}" placeholder="{{ default_limit if default_limit else 'all' }}"> posts</span>
+    <button>Save</button>
+    <span class="help">{% if a.post_limit is none %}Using the default ({{ default_limit if default_limit else 'all posts' }}) from Settings.{% else %}Default is {{ default_limit if default_limit else 'all posts' }}; clear the box to use it.{% endif %} 0 = their whole history. Raising it fetches the extra posts straight away.</span>
+  </form>
+  {% endif %}
 </div>
 
 <div class="subtabs" role="tablist">
@@ -56,32 +52,15 @@
   {% endfor %}
 </div>
 <div class="section tabbed">
-  {{ pager() }}
   {% if not items %}
   <p class="grey empty-grid">No {{ kind }} saved{% if kind == 'stories' %} - stories are saved as they're posted, and vanish from TikTok after 24 hours{% elif kind == 'lives' %} - lives are recorded while they happen{% endif %}.</p>
   {% else %}
   <div class="mgrid" id="mgrid">
-    {% for it in items %}
-    <div class="card" data-kind="{{ it.kind }}" data-key="{{ it.key }}" data-i="{{ loop.index0 }}">
-      <button type="button" class="thumb" aria-label="{{ 'View' if it.type == 'photos' else 'Play' }} {{ it.kind[:-1] if it.kind != 'stories' else 'story' }} from {{ it.ts|stamp }}">
-        {% if it.type != 'other' %}<img src="/thumb/{{ it.primary|urlencode }}" alt="" loading="lazy" decoding="async">{% endif %}
-        {% if it.type == 'photos' %}<span class="badge">{{ it.images|length }} photo{{ 's' if it.images|length != 1 }}</span>
-        {% elif it.type == 'video' %}<span class="badge dur{{ '' if it.info else ' pending' }}">{{ it.info.duration|duration if it.info else '' }}</span>{% endif %}
-      </button>
-      <div class="cmeta">
-        <div title="{{ it.ts|stamp }}"><b>{{ it.ts|day }}</b></div>
-        <div class="grey">{{ it.ts|ago }}</div>
-        <div class="grey">{{ it.bytes|size }}<span class="res">{% if it.info and it.info|resolution %} &middot; {{ it.info|resolution }}{% endif %}</span></div>
-      </div>
-      <div class="cbtns">
-        {% if it.tiktok %}<a href="{{ it.tiktok }}" target="_blank" rel="noopener noreferrer" title="Open this post on TikTok">TikTok&nbsp;&#8599;</a>{% else %}<span></span>{% endif %}
-        <button type="button" class="del danger" title="Delete the saved file{{ 's' if it.files|length > 1 }}">Delete</button>
-      </div>
-    </div>
-    {% endfor %}
+    {% include "_cards.html" %}
   </div>
+  <div id="more" class="more"{% if next_offset is none %} hidden{% endif %}><span class="spin" aria-hidden="true"></span> Loading more&hellip;</div>
+  <p id="theend" class="theend grey"{% if next_offset is not none %} hidden{% endif %}>That's everything &middot; <span data-count="{{ kind }}">{{ counts[kind] }}</span> {{ kind if counts[kind] != 1 else kind[:-1] if kind != 'stories' else 'story' }}</p>
   {% endif %}
-  {{ pager() }}
 </div>
 
 <div id="lb" class="lb" hidden>
@@ -107,23 +86,32 @@
 {% block scripts %}
 <script>
 (function () {
-  const USER = {{ username|tojson }}, KIND = {{ kind|tojson }}, PAGE = {{ page_no }};
+  const USER = {{ username|tojson }}, KIND = {{ kind|tojson }};
   const ITEMS = {{ play|tojson }};
+  const BASE = `/u/${encodeURIComponent(USER)}`;
   const grid = document.getElementById("mgrid");
-  {% if msg %}toast({{ msg|tojson }});{% endif %}
+  let next = {{ next_offset|tojson }};      // offset of the next batch on the server, null at the end
+  let total = {{ counts[kind] }};
+  {% if msg %}
+  toast({{ msg|tojson }});
+  { const u = new URL(location.href); u.searchParams.delete("msg"); history.replaceState(null, "", u); }  // not again on refresh
+  {% endif %}
 
   // Thumbnails fade in once loaded; a grey "no preview" if there isn't one.
-  document.querySelectorAll(".thumb img").forEach(img => {
-    const done = () => img.parentNode.classList.add(img.naturalWidth ? "ready" : "noimg");
-    if (img.complete) done(); else { img.addEventListener("load", done); img.addEventListener("error", done); }
-  });
-  document.querySelectorAll(".thumb:not(:has(img))").forEach(b => b.classList.add("noimg"));
-
-  // Lengths/resolutions not worked out yet: ask once for this page, fill them in.
-  if (document.querySelector(".dur.pending")) {
-    fetch(`/u/${encodeURIComponent(USER)}/info?kind=${KIND}&page=${PAGE}`, {credentials: "same-origin"})
+  function wire(root) {
+    root.querySelectorAll(".thumb").forEach(b => {
+      const img = b.querySelector("img");
+      if (!img) return b.classList.add("noimg");
+      const done = () => b.classList.add(img.naturalWidth ? "ready" : "noimg");
+      if (img.complete) done(); else { img.addEventListener("load", done); img.addEventListener("error", done); }
+    });
+  }
+  // Lengths/resolutions not worked out yet: ask once per batch, fill them in.
+  function fillInfo(offset) {
+    if (!grid || !grid.querySelector(".dur.pending")) return;
+    fetch(`${BASE}/info?kind=${KIND}&offset=${offset}`, {credentials: "same-origin"})
       .then(r => r.ok ? r.json() : {}).then(info => {
-        document.querySelectorAll(".card").forEach(card => {
+        grid.querySelectorAll(".card").forEach(card => {
           const i = info[card.dataset.key];
           if (!i) return;
           const d = card.querySelector(".dur.pending");
@@ -133,6 +121,52 @@
         });
       }).catch(() => {});
   }
+  if (grid) { wire(grid); fillInfo(0); }
+
+  // ---- infinite scroll: fetch the next screenful as the bottom comes into view ----
+  const more = document.getElementById("more"), theend = document.getElementById("theend");
+  let loading = null;
+  function loadMore() {
+    if (next === null) return Promise.resolve(false);
+    if (loading) return loading;
+    const at = next;
+    loading = fetch(`${BASE}/items?kind=${KIND}&offset=${at}`, {credentials: "same-origin"})
+      .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(j => {
+        const tmp = document.createElement("div");
+        tmp.innerHTML = j.html;
+        // indexes continue from what's already loaded (deletes don't renumber)
+        tmp.querySelectorAll(".card").forEach((c, n) => { c.dataset.i = ITEMS.length + n; });
+        ITEMS.push(...j.play);
+        wire(tmp);
+        const frag = document.createDocumentFragment();
+        while (tmp.firstChild) frag.appendChild(tmp.firstChild);
+        grid.appendChild(frag);
+        next = j.next;
+        fillInfo(at);
+        if (next === null) { more.hidden = true; theend.hidden = false; }
+        return true;
+      })
+      .catch(() => { more.textContent = "Couldn't load more - scroll again to retry."; return false; })
+      .finally(() => { loading = null; });
+    return loading;
+  }
+  if (more && grid && "IntersectionObserver" in window) {
+    const io = new IntersectionObserver(es => {
+      if (es.some(e => e.isIntersecting)) loadMore().then(ok => {
+        // still on screen after loading (tall window): keep going
+        if (ok && next !== null && more.getBoundingClientRect().top < innerHeight + 600) loadMore();
+      });
+    }, {rootMargin: "600px 0px"});
+    io.observe(more);
+  }
+
+  // Back to top, once you've scrolled a long way down.
+  const top = document.createElement("button");
+  top.type = "button"; top.id = "totop"; top.textContent = "▲ Top"; top.title = "Back to the top";
+  top.addEventListener("click", () => window.scrollTo({top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"}));
+  document.body.appendChild(top);
+  addEventListener("scroll", () => top.classList.toggle("show", scrollY > 1200), {passive: true});
 
   // ---- viewer ----
   const lb = document.getElementById("lb"), stage = document.getElementById("lb-stage");
@@ -165,9 +199,12 @@
     title.textContent = it.title;
     dl.href = src;
     tt.hidden = !it.tiktok; if (it.tiktok) tt.href = it.tiktok;
-    const order = live(), pos = order.indexOf(cur) + 1;
+    const pos = live().indexOf(cur) + 1;
     foot.textContent = (it.type === "photos" ? `Photo ${photo + 1} of ${it.images.length} · ` : "") +
-      `${pos} of ${order.length} on this page · ← → to move, Esc to close`;
+      `${pos} of ${total} · ← → to move, Esc to close`;
+    // keep the grid in step, so closing leaves you where you got to
+    const card = grid && grid.querySelector(`.card[data-i="${cur}"]`);
+    if (card) card.scrollIntoView({block: "nearest"});
   }
   function open(i, from) {
     cur = i; photo = 0; opener = from || null;
@@ -177,15 +214,20 @@
   }
   function close() {
     lb.hidden = true; stage.textContent = ""; document.body.classList.remove("noscroll");
-    if (opener) opener.focus({preventScroll: true});
+    const card = grid && grid.querySelector(`.card[data-i="${cur}"] .thumb`);
+    (card || opener) && (card || opener).focus({preventScroll: true});
   }
-  function step(dir) {
+  async function step(dir) {
     const it = ITEMS[cur];
     if (it.type === "photos" && photo + dir >= 0 && photo + dir < it.images.length) { photo += dir; return show(); }
-    const order = live(), pos = order.indexOf(cur);
-    const next = order[(pos + dir + order.length) % order.length];
-    if (next === undefined) return close();
-    cur = next; photo = dir < 0 && ITEMS[cur].type === "photos" ? ITEMS[cur].images.length - 1 : 0;
+    let order = live(), pos = order.indexOf(cur);
+    if (dir > 0 && pos === order.length - 1 && next !== null) {  // at the last loaded one: fetch more first
+      await loadMore();
+      order = live();
+    }
+    const to = order[(pos + dir + order.length) % order.length];
+    if (to === undefined) return close();
+    cur = to; photo = dir < 0 && ITEMS[cur].type === "photos" ? ITEMS[cur].images.length - 1 : 0;
     show();
   }
   document.getElementById("lb-x").addEventListener("click", close);
@@ -217,18 +259,20 @@
     del.disabled = true; del.textContent = "Deleting…";
     const body = new FormData(); body.set("kind", card.dataset.kind); body.set("key", card.dataset.key);
     try {
-      const r = await fetch(`/u/${encodeURIComponent(USER)}/delete`, {method: "POST", body, credentials: "same-origin"});
+      const r = await fetch(`${BASE}/delete`, {method: "POST", body, credentials: "same-origin"});
       const j = await r.json();
       toast(j.msg);
       if (!j.ok && r.status !== 404) { del.disabled = false; del.classList.remove("armed"); del.textContent = "Delete"; return; }
       ITEMS[+card.dataset.i].gone = true;
+      if (next !== null) next -= 1;  // the server's list just got one shorter
       card.classList.add("gone");
       setTimeout(() => {
         card.remove();
         if (!grid.querySelector(".card")) location.reload();
       }, 260);
-      if (j.counts) for (const k in j.counts) {
-        const el = document.querySelector(`[data-count="${k}"]`); if (el) el.textContent = j.counts[k];
+      if (j.counts) {
+        total = j.counts[KIND];
+        for (const k in j.counts) document.querySelectorAll(`[data-count="${k}"]`).forEach(el => { el.textContent = j.counts[k]; });
       }
       if (j.tiles) document.querySelectorAll("#tiles .tv").forEach((el, i) => { if (j.tiles[i] !== undefined) el.textContent = j.tiles[i]; });
     } catch (err) {

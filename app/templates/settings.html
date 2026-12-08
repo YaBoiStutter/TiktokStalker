@@ -21,7 +21,7 @@
     <table class="kv">
       <tr><td class="k"><label for="initial_posts">When adding an account, download:</label></td>
           <td><input class="num" id="initial_posts" name="initial_posts" type="number" min="0" value="{{ s.initial_posts }}"> latest posts
-              <span class="help">0 = their whole history.</span></td></tr>
+              <span class="help">0 = their whole history. Also what Backfill fetches. You can set a different number for one account on its page.</span></td></tr>
       <tr><td class="k"><label for="recent_window">After that, look at the newest:</label></td>
           <td><input class="num" id="recent_window" name="recent_window" type="number" min="1" value="{{ s.recent_window }}"> posts each check</td></tr>
       <tr><td class="k"><label for="max_parallel">Downloads at once:</label></td>

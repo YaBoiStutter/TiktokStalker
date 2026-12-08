@@ -25,7 +25,7 @@ from starlette.templating import Jinja2Templates
 from . import config, holidays, logbuf, media, stats
 from .db import DB
 from .tiktok import normalize_username
-from .worker import Worker, avatar_path, scan_user
+from .worker import Worker, avatar_path, post_limit, scan_user
 
 log = logging.getLogger("web")
 HERE = Path(__file__).parent
@@ -182,7 +182,7 @@ def home(request: Request, msg: str | None = None) -> RedirectResponse:
     """Back to the accounts list, on the page the button was pressed from."""
     ref = urlparse(request.headers.get("referer") or "")
     if ref.path.startswith("/u/"):  # pressed on an account's own page: go back there
-        q = {k: v[0] for k, v in parse_qs(ref.query).items() if k in ("kind", "page")}
+        q = {k: v[0] for k, v in parse_qs(ref.query).items() if k == "kind"}
         if msg:
             q["msg"] = msg
         return back(ref.path + ("?" + urlencode(q) if q else ""))
@@ -258,13 +258,17 @@ def accounts_ctx(request: Request) -> dict:
     busy = {}
     for u, kind in worker.busy:
         busy.setdefault(u, []).append(kind)
-    # Recording / live accounts first, paused ones last, otherwise whoever posted most recently.
+    # Recording / live accounts first, then newly added ones until their first checks finish,
+    # paused ones last, otherwise whoever posted most recently.
     latest = db.latest_uploads()
     accts = db.accounts()
     for a in accts:
         a["latest"] = latest.get(a["username"], 0)
+        a["is_new"] = bool(a["enabled"] and ((a["do_posts"] and not a["last_posts"])
+                                             or (a["do_stories"] and not a["last_stories"])))
     accts.sort(key=lambda a: (
-        a["username"] not in worker.recordings, not a["is_live"], not a["enabled"], -a["latest"], a["username"]))
+        a["username"] not in worker.recordings, not a["is_live"], not a["is_new"], not a["enabled"],
+        -(a["added_at"] or 0) if a["is_new"] else -a["latest"], a["username"]))
     try:
         per = max(5, int(float(db.settings().get("per_page") or 25)))
     except ValueError:
@@ -350,8 +354,8 @@ async def backfill(request: Request):
     username = request.path_params["username"]
     if not db.account(username):
         return home(request)
-    n = db.settings()["initial_posts"]
-    what = "all posts" if n == "0" else f"the latest {n} posts"
+    n = post_limit(db.account(username), db.settings())
+    what = "all posts" if n == 0 else f"the latest {n} posts"
     if worker.backfill(username):
         return home(request, f"Backfilling {what} for @{username}. Already-saved posts are skipped.")
     return home(request, f"@{username} is already checking posts. Try again in a moment.")
@@ -494,13 +498,30 @@ def tiktok_url(username: str, it: dict) -> str | None:
     return f"https://www.tiktok.com/@{username}/{'photo' if it['type'] == 'photos' else 'video'}/{it['id']}"
 
 
-def page_slice(request: Request, items: list[dict]) -> tuple[list[dict], int, int]:
-    pages = max(1, -(-len(items) // ITEMS_PER_PAGE))
+def batch(request: Request, items: list[dict]) -> tuple[list[dict], int, int | None]:
+    """One screenful of the grid: (items, offset, offset of the next batch or None at the end)."""
     try:
-        n = min(pages, max(1, int(request.query_params.get("page", "1"))))
+        start = max(0, int(request.query_params.get("offset", "0")))
     except ValueError:
-        n = 1
-    return items[(n - 1) * ITEMS_PER_PAGE: n * ITEMS_PER_PAGE], n, pages
+        start = 0
+    end = start + ITEMS_PER_PAGE
+    return items[start:end], start, (end if end < len(items) else None)
+
+
+def prepare(username: str, kind: str, shown: list[dict]) -> list[dict]:
+    """Attach cached video info and TikTok links to grid items; returns what the viewer needs."""
+    info = media.known(db, [g["primary"] for g in shown])
+    play = []
+    for g in shown:
+        g["info"] = info.get(g["primary"])
+        g["tiktok"] = tiktok_url(username, g)
+        play.append({
+            "type": g["type"], "src": "/file/" + quote(g["primary"]),
+            "images": ["/file/" + quote(p) for p in g["images"]] if g["type"] == "photos" else [],
+            "ts_file": g["primary"].endswith(".ts"), "tiktok": g["tiktok"],
+            "title": stamp(g["ts"]), "kind": kind,
+        })
+    return play
 
 
 def user_summary(username: str, items: list[dict]) -> dict:
@@ -538,25 +559,56 @@ async def user_page(request: Request):
         return home(request, f"There's nothing saved for @{username}.")
     summary = user_summary(username, items)
     kind = _user_kind(request, summary["counts"])
-    shown, page_no, pages = page_slice(request, [g for g in items if g["kind"] == kind])
-    info = media.known(db, [g["primary"] for g in shown])
-    play = []
-    for g in shown:
-        g["info"] = info.get(g["primary"])
-        g["tiktok"] = tiktok_url(username, g)
-        play.append({
-            "type": g["type"], "src": "/file/" + quote(g["primary"]),
-            "images": ["/file/" + quote(p) for p in g["images"]] if g["type"] == "photos" else [],
-            "ts_file": g["primary"].endswith(".ts"), "tiktok": g["tiktok"],
-            "title": stamp(g["ts"]), "kind": kind,
-        })
+    shown, _, nxt = batch(request, [g for g in items if g["kind"] == kind])
+    play = prepare(username, kind, shown)
     try:
         has_avatar = avatar_path(username).exists()
     except OSError:
         has_avatar = False
+    s = db.settings()
     return page(request, "user.html", username=username, a=a, kind=kind, kinds=KINDS, items=shown,
-                page_no=page_no, pages=pages, play=play, has_avatar=has_avatar,
+                offset=0, next_offset=nxt, play=play, has_avatar=has_avatar,
+                limit=post_limit(a, s) if a else None, default_limit=post_limit({}, s),
                 msg=request.query_params.get("msg"), **summary)
+
+
+@route("/u/{username}/items")
+async def user_more(request: Request):
+    """The next screenful of the grid, for infinite scrolling."""
+    username = normalize_username(request.path_params["username"])
+    items = user_items(username) if username else []
+    kind = _user_kind(request, {k: 1 for k, _ in KINDS})
+    shown, start, nxt = batch(request, [g for g in items if g["kind"] == kind])
+    play = prepare(username, kind, shown)
+    html = templates.get_template("_cards.html").render(items=shown, offset=start)
+    return JSONResponse({"html": html, "play": play, "next": nxt})
+
+
+@route("/u/{username}/limit", "POST")
+async def user_limit(request: Request):
+    """Per-account history size: how many latest posts a Backfill (or first run) fetches."""
+    username = normalize_username(request.path_params["username"])
+    a = db.account(username) if username else None
+    if not a:
+        return home(request)
+    raw = str((await request.form()).get("limit", "")).strip()
+    s = db.settings()
+    before = post_limit(a, s)
+    if raw in ("", "default"):
+        value = None
+    else:
+        try:
+            value = max(0, min(100_000, int(float(raw))))
+        except ValueError:
+            return home(request, "That isn't a number - enter how many posts to keep, or 0 for all of them.")
+    db.update_account(username, post_limit=value)
+    after = post_limit({**a, "post_limit": value}, s)
+    what = "all of their posts" if after == 0 else f"their latest {after} posts"
+    if (after == 0 and before != 0) or (before != 0 and after > before):
+        if worker.backfill(username):
+            return home(request, f"Saved. Getting {what} now - posts you already have are skipped.")
+        return home(request, f"Saved. @{username} is busy checking posts - press Backfill when it's done to get {what}.")
+    return home(request, f"Saved. Backfill will fetch {what}. Posts already saved are kept.")
 
 
 @route("/u/{username}/info")
@@ -565,7 +617,7 @@ async def user_info(request: Request):
     username = normalize_username(request.path_params["username"])
     items = user_items(username) if username else []
     kind = _user_kind(request, {k: 1 for k, _ in KINDS})
-    shown, _, _ = page_slice(request, [g for g in items if g["kind"] == kind])
+    shown, _, _ = batch(request, [g for g in items if g["kind"] == kind])
     todo = [g for g in shown if g["type"] != "other"]
     infos = await asyncio.gather(*(media.ensure(db, g["primary"]) for g in todo), return_exceptions=True)
     out = {}

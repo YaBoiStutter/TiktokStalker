@@ -47,6 +47,7 @@
         {% else %}<span class="avatar blank">{{ a.username[0]|upper }}</span>{% endif %}</a>
         <div>
         <a href="/u/{{ a.username }}" title="Saved videos, stories and lives for @{{ a.username }}"><b>@{{ a.username }}</b></a>
+        {% if a.is_new and not a.is_live %}<span class="new" title="Just added - stays at the top until its first checks finish">NEW</span>{% endif %}
         {% if a.is_live %}<span class="live">LIVE</span>{% if a.username in skipped %} <span class="grey small">(stopped)</span>{% endif %}{% endif %}
         {% if not a.enabled %}<span class="grey small">(paused)</span>{% endif %}
         {% if a.nickname %}<div class="grey small">{{ a.nickname }}</div>{% endif %}
