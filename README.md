@@ -1,6 +1,6 @@
 # TikTok Stalker
 
-A small Docker app for your home server. Give it some TikTok usernames and it keeps an archive of them: new posts, stories before they vanish, and lives recorded as they happen. You manage it from a simple password-protected web page.
+A small Docker app for your homelab/home server. Give it some TikTok usernames and it keeps an archive of them: new posts, stories before they vanish, and lives recorded as they happen. You manage it from a simple password-protected web page.
 
 ## What it saves
 
