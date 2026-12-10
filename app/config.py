@@ -10,6 +10,9 @@ PORT = int(os.environ.get("PORT", "8080"))
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 YTDLP_AUTO_UPDATE = os.environ.get("YTDLP_AUTO_UPDATE", "true").lower() not in ("0", "false", "no")
 
+# This build's version (v1.2.x), compared against GitHub's to offer updates.
+APP_VERSION = (Path(__file__).parent / "VERSION").read_text().strip()
+
 DB_PATH = CONFIG_DIR / "tiktokstalker.db"
 ARCHIVE_PATH = CONFIG_DIR / "archive.txt"
 COOKIES_PATH = CONFIG_DIR / "cookies.txt"
@@ -27,6 +30,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "remux_lives": "1",         # convert finished .ts recordings to .mp4
     "per_page": "25",           # accounts per page in the web UI
     "holidays": "1",            # holiday banners and colours (St George's Day, Christmas...)
+    "update_check": "1",        # look on GitHub twice a day for a newer version
     "min_free_gb": "5",         # pause downloads/recordings below this much free space (0 = off)
     "proxy": "",                # optional http/socks proxy for everything
 }

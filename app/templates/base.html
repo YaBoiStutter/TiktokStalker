@@ -25,7 +25,7 @@
     <form method="post" action="/logout"><button>Log out</button></form>
   </div>
   <div class="content">{% block body %}{% endblock %}</div>
-  <div class="foot">TikTok Stalker v1.1 - YaBoiStutter - <a href="https://github.com/YaBoiStutter/TiktokStalker" target="_blank" rel="noopener noreferrer">github.com/YaBoiStutter/TiktokStalker</a></div>
+  <div class="foot">TikTok Stalker v{{ app_version }}{% if update %} <a href="#" id="upd-open" class="upd-link" title="See what's new in v{{ update.latest }}">(v{{ update.latest }} available)</a>{% endif %} - YaBoiStutter - <a href="https://github.com/YaBoiStutter/TiktokStalker" target="_blank" rel="noopener noreferrer">github.com/YaBoiStutter/TiktokStalker</a></div>
 </div>
 <div class="box side{{ ' empty' if not lives }}" id="livebox" aria-live="polite">{% include "_live.html" %}</div>
 </div>
@@ -83,6 +83,7 @@ function toast(text) {
   } catch (e) {}
 })();
 </script>
+{% if update %}{% include "_update.html" %}{% endif %}
 {% endblock %}
 {% block scripts %}{% endblock %}
 </body>

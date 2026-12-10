@@ -19,7 +19,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import config, media, tiktok
+from . import config, media, tiktok, updates
 from .db import DB
 
 log = logging.getLogger("worker")
@@ -159,6 +159,7 @@ class Worker:
     def __init__(self, db: DB):
         self.db = db
         self.recordings: dict[str, Recording] = {}
+        self.updates = updates.Checker(db)  # newer TikTok Stalker on GitHub?
         self.skip_rooms: dict[str, str] = {}  # username -> live room the user manually stopped
         self.live_fail: dict[str, str] = {}  # username -> live room we couldn't record (log it once)
         self.avatar_tried: dict[str, float] = {}  # username -> last profile picture download attempt
@@ -225,6 +226,7 @@ class Worker:
 
     async def run(self) -> None:
         self._spawn(self._ytdlp_updater())
+        self._spawn(self.updates.loop())
         await self._cleanup_leftovers()  # before the first check, so no live download gets touched
         self._spawn(self._size_counter())
         log.info("worker started")

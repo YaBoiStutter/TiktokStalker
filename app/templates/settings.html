@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block body %}
 {% if saved %}<div class="msg">Settings saved.</div>{% endif %}
+{% if msg %}<div class="msg">{{ msg }}</div>{% endif %}
 <form method="post" action="/settings">
   <h2>Checking</h2>
   <div class="section">
@@ -51,6 +52,11 @@
   <h2>Network</h2>
   <div class="section">
     <table class="kv">
+      <tr><td class="k"><label for="update_check">Updates:</label></td>
+          <td><label><input id="update_check" name="update_check" type="checkbox" value="1" {{ 'checked' if s.update_check == '1' }}> Check GitHub for new versions</label>
+              <button type="submit" form="updcheck" class="small-btn">Check now</button>
+              <span class="help">You're on v{{ app_version }}{% if update_checked %} &middot; last checked {{ update_checked|ago }}{% if update_latest %}, newest is v{{ update_latest }}{% endif %}{% endif %}.
+                Twice a day it reads the version number from GitHub - nothing about you is sent. A box pops up in the corner when there's something new.</span></td></tr>
       <tr><td class="k"><label for="proxy">Proxy:</label></td>
           <td><input class="wide" id="proxy" name="proxy" value="{{ s.proxy }}" placeholder="http://host:port or socks5://host:port">
               <span class="help">Leave blank for none.</span></td></tr>
@@ -67,6 +73,7 @@
 
   <div class="savebar"><button class="primary">Save settings</button></div>
 </form>
+<form id="updcheck" method="post" action="/updates/check" hidden></form>
 
 <h2>Backup</h2>
 <div class="section">

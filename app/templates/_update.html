@@ -1,0 +1,108 @@
+{# "A new version is available" pop-up, bottom right, in the style of an early-2000s tray notifier. #}
+<div id="updbox" class="updbox" role="dialog" aria-labelledby="upd-title" aria-describedby="upd-lead" hidden
+     data-version="{{ update.latest }}" data-skipped="{{ 1 if update.skipped else 0 }}">
+  <div class="upd-bar">
+    <svg class="upd-ico-sm" viewBox="0 0 8 8" width="14" height="14" aria-hidden="true" shape-rendering="crispEdges">
+      <rect x="1" y="1" width="6" height="6" fill="#4a8fe8"/><rect x="2" y="1" width="4" height="1" fill="#8cc0ff"/>
+      <rect x="3" y="2" width="2" height="3" fill="#fff"/><rect x="2" y="4" width="4" height="1" fill="#fff"/><rect x="3" y="5" width="2" height="1" fill="#fff"/>
+    </svg>
+    <span id="upd-title">Software Update</span>
+    <button type="button" class="upd-x" id="upd-x" aria-label="Close (remind me later)" title="Remind me later">&times;</button>
+  </div>
+  <div class="upd-body">
+    <svg class="upd-ico" viewBox="0 0 16 16" width="40" height="40" aria-hidden="true" shape-rendering="crispEdges">
+      <!-- a little CRT monitor with a green download arrow -->
+      <rect x="1" y="1" width="12" height="10" fill="#d4d0c8"/><rect x="1" y="1" width="12" height="1" fill="#fff"/>
+      <rect x="1" y="1" width="1" height="10" fill="#fff"/><rect x="12" y="1" width="1" height="10" fill="#808080"/>
+      <rect x="1" y="10" width="12" height="1" fill="#808080"/>
+      <rect x="3" y="3" width="8" height="6" fill="#2c2c5a"/><rect x="4" y="4" width="3" height="1" fill="#9999cc"/>
+      <rect x="4" y="6" width="5" height="1" fill="#6a6ab0"/>
+      <rect x="4" y="12" width="6" height="1" fill="#808080"/><rect x="3" y="13" width="8" height="1" fill="#a0a0a0"/>
+      <g class="upd-arrow"><rect x="11" y="7" width="3" height="5" fill="#1e7b34"/><rect x="10" y="11" width="5" height="1" fill="#1e7b34"/>
+      <rect x="11" y="12" width="3" height="1" fill="#1e7b34"/><rect x="12" y="13" width="1" height="1" fill="#1e7b34"/>
+      <rect x="12" y="7" width="1" height="5" fill="#4ec46a"/></g>
+    </svg>
+    <div class="upd-main">
+      <b id="upd-lead">A new version of TikTok Stalker is available!</b>
+      <div class="upd-ver">Version <b>{{ update.latest }}</b> &middot; you have {{ update.current }}</div>
+    </div>
+  </div>
+  {% if update.notes %}
+  <fieldset class="upd-news">
+    <legend>What's new</legend>
+    <div class="upd-scroll">
+    {% for b in update.notes %}
+      {% if update.notes|length > 1 %}<div class="upd-vh">v{{ b.version }}</div>{% endif %}
+      <ul>{% for line in b['items'] %}<li>{{ line }}</li>{% endfor %}</ul>
+    {% endfor %}
+    </div>
+  </fieldset>
+  {% endif %}
+  <div class="upd-how" id="upd-steps" hidden>
+    <ol>
+      <li>In Unraid, open <b>Docker</b> &rarr; <b>Compose</b> and find TikTok Stalker.</li>
+      <li>Press <b>Compose Down</b>.</li>
+      <li>Press <b>Compose Up</b> (with a rebuild) - it builds the new version from GitHub.</li>
+    </ol>
+    <p>Your accounts, settings and downloads are all kept. <a href="{{ update.commits }}" target="_blank" rel="noopener noreferrer">Every change on GitHub&nbsp;&#8599;</a></p>
+  </div>
+  <div class="upd-btns">
+    <button type="button" class="primary" id="upd-how" aria-expanded="false" aria-controls="upd-steps">How to update</button>
+    <button type="button" id="upd-later">Remind me later</button>
+    <button type="button" id="upd-skip" title="Don't show this again until there's an even newer version">Skip this version</button>
+  </div>
+</div>
+<script>
+(function () {
+  var box = document.getElementById("updbox");
+  if (!box) return;
+  var v = box.getAttribute("data-version"), KEY = "upd-snooze";
+  function snoozed() {
+    try { var s = JSON.parse(localStorage.getItem(KEY) || "null"); return s && s.v === v && s.until > Date.now(); }
+    catch (e) { return false; }
+  }
+  function size() { document.body.style.setProperty("--updh", box.offsetHeight + "px"); }
+  function open(now) {
+    box.hidden = false; box.classList.remove("out");
+    if (!now) { box.classList.add("in"); setTimeout(function () { box.classList.remove("in"); }, 600); }
+    document.body.classList.add("upd-open"); size();
+  }
+  function close() {
+    box.classList.add("out");
+    document.body.classList.remove("upd-open");
+    setTimeout(function () { box.hidden = true; box.classList.remove("out"); }, 260);
+  }
+  document.getElementById("upd-x").addEventListener("click", later);
+  document.getElementById("upd-later").addEventListener("click", later);
+  function later() {
+    try { localStorage.setItem(KEY, JSON.stringify({v: v, until: Date.now() + 24 * 3600 * 1000})); } catch (e) {}
+    close();
+  }
+  document.getElementById("upd-skip").addEventListener("click", function () {
+    var b = this; b.disabled = true;
+    fetch("/updates/skip", {method: "POST", credentials: "same-origin", body: new URLSearchParams({version: v})})
+      .then(function () { box.setAttribute("data-skipped", "1"); close(); if (window.toast) toast("Skipped v" + v + ". You'll hear about the next one."); })
+      .catch(function () { b.disabled = false; });
+  });
+  var how = document.getElementById("upd-how"), steps = document.getElementById("upd-steps");
+  how.addEventListener("click", function () {
+    steps.hidden = !steps.hidden;
+    how.setAttribute("aria-expanded", String(!steps.hidden));
+    how.textContent = steps.hidden ? "How to update" : "Hide steps";
+    size();
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && !box.hidden && box.contains(document.activeElement)) later();
+  });
+  // The footer link brings it back, even if it was snoozed or skipped.
+  var again = document.getElementById("upd-open");
+  if (again) again.addEventListener("click", function (e) {
+    e.preventDefault();
+    try { localStorage.removeItem(KEY); } catch (err) {}
+    open(false);
+    document.getElementById("upd-how").focus({preventScroll: true});
+  });
+  addEventListener("resize", function () { if (!box.hidden) size(); });
+  if (box.getAttribute("data-skipped") !== "1" && !snoozed()) setTimeout(function () { open(false); }, 900);
+})();
+</script>

@@ -23,7 +23,7 @@ Then open `http://<your-server>:<port>`.
 
 The image builds straight from this repo, so you don't need to copy anything to the server. Folder permissions are handled for you: files are owned by `nobody:users` like the rest of your shares.
 
-**Updating:** rebuild the stack (Compose Down, then Compose Up with a rebuild). Your accounts, settings and history live in the config folder and survive updates. You won't need to rebuild often, because yt-dlp (the downloader that breaks when TikTok changes things) updates itself daily.
+**Updating:** the app checks GitHub twice a day and pops up a box in the corner when there's a new version, with what's changed. To update, rebuild the stack (Compose Down, then Compose Up with a rebuild). You can turn the check off in Settings. Your accounts, settings and history live in the config folder and survive updates. You won't need to rebuild often, because yt-dlp (the downloader that breaks when TikTok changes things) updates itself daily.
 
 ## Run it anywhere else
 

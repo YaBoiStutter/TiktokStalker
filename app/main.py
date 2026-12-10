@@ -22,7 +22,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
-from . import config, holidays, logbuf, media, stats
+from . import config, holidays, logbuf, media, stats, updates
 from .db import DB
 from .tiktok import normalize_username
 from .worker import Worker, avatar_path, post_limit, scan_user
@@ -105,6 +105,7 @@ templates.env.filters["resolution"] = resolution
 templates.env.filters["day"] = day
 templates.env.filters["stamp"] = stamp
 # Changes whenever style.css does, so browsers never keep an old copy after an update.
+templates.env.globals["app_version"] = config.APP_VERSION
 templates.env.globals["css_v"] = hashlib.md5((HERE / "static" / "style.css").read_bytes()).hexdigest()[:10]
 
 
@@ -125,6 +126,7 @@ def page(request: Request, name: str, **ctx) -> HTMLResponse:
         for k, v in status_ctx().items():
             ctx.setdefault(k, v)
         ctx.setdefault("lives", live_ctx())
+        ctx.setdefault("update", worker.updates.state())
     return templates.TemplateResponse(request, name, ctx)
 
 
@@ -403,7 +405,9 @@ async def avatar(request: Request):
 async def settings_form(request: Request):
     cookies = config.COOKIES_PATH.read_text() if config.COOKIES_PATH.exists() else ""
     return page(request, "settings.html", s=db.settings(), has_cookies=bool(cookies.strip()),
-                saved=request.query_params.get("saved"))
+                saved=request.query_params.get("saved"), msg=request.query_params.get("msg"),
+                update_checked=worker.updates.last_checked(),
+                update_latest=db.settings().get("update_latest"))
 
 
 NUMERIC = {"posts_interval": (5, 10080), "stories_interval": (5, 10080), "live_interval": (0.5, 1440),
@@ -422,6 +426,7 @@ async def save_settings(request: Request):
             pass
     db.set_setting("remux_lives", "1" if form.get("remux_lives") else "0")
     db.set_setting("holidays", "1" if form.get("holidays") else "0")
+    db.set_setting("update_check", "1" if form.get("update_check") else "0")
     db.set_setting("proxy", str(form.get("proxy", "")).strip())
     if form.get("clear_cookies"):
         config.COOKIES_PATH.unlink(missing_ok=True)
@@ -696,6 +701,28 @@ async def delete_item(request: Request):
            "lives": "Recording deleted."}[kind]
     return JSONResponse({"ok": True, "msg": msg, "counts": summary["counts"],
                          "tiles": [v for _, v in summary["tiles"]]})
+
+
+# -------------------------------------------------------------- updates --
+@route("/updates/check", "POST")
+async def updates_check(request: Request):
+    latest = await worker.updates.check()
+    if latest is None:
+        msg = "Couldn't reach GitHub to check - try again in a bit."
+    elif updates.parse(latest) > updates.parse(config.APP_VERSION):
+        msg = f"Version {latest} is available - see the box in the corner."
+        db.set_setting("update_skipped", "")  # asked on purpose: show it even if it was skipped
+    else:
+        msg = f"You're up to date (v{config.APP_VERSION})."
+    return back("/settings?" + urlencode({"msg": msg}))
+
+
+@route("/updates/skip", "POST")
+async def updates_skip(request: Request):
+    version = str((await request.form()).get("version", ""))[:20]
+    if updates.parse(version):
+        worker.updates.skip(version)
+    return JSONResponse({"ok": True})
 
 
 @route("/stats")
