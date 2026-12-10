@@ -396,6 +396,25 @@ body.noscroll { overflow: hidden; }
 .lb-nav:hover { opacity: 1; }
 .lb-nav.prev { left: 6px; } .lb-nav.next { right: 6px; }
 .lb-foot { padding: 0 8px 4px; font-size: 11px; color: #333; }
+/* caption under the player: kept to the player's width, scrolls if long */
+.lb-cap { width: 0; min-width: 100%; box-sizing: border-box; margin: 0 0 4px; padding: 0 8px; }
+.lb-cap[hidden] { display: none; }
+.lb-captext { background: #fff; border: 2px inset #e8e8f2; padding: 5px 7px; font-size: 12px; line-height: 1.45;
+              white-space: pre-wrap; overflow-wrap: anywhere; max-height: 5.8em; overflow-y: auto; }
+.lb-captext a { color: #2c2c5a; font-weight: bold; text-decoration: none; }
+.lb-captext a:hover { text-decoration: underline; }
+.lb-cap.none .lb-captext, .lb-cap.loading .lb-captext { color: #777; font-style: italic; }
+.lb-cap.loading .lb-captext::after { content: ""; display: inline-block; width: 8px; height: 8px; margin-left: 6px;
+              background: #2c2c5a; animation: blink 1s steps(2, jump-none) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.lb-stats { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 3px 1px 0; font-size: 11px; color: #333; }
+.lb-stats:empty { display: none; }
+.lb-stats i { font-style: normal; color: #2c2c5a; }
+.lb-stats .asof { margin-left: auto; color: #777; }
+.has-cap .lb-stage video, .has-cap .lb-stage img { max-height: calc(100vh - 215px); }
+.ccap { margin-top: 3px; color: #333; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+        overflow: hidden; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) { .lb-cap.loading .lb-captext::after { animation: none; } }
 @media (max-width: 640px) {
   .mgrid { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 6px; }
   .uact { width: 100%; }

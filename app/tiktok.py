@@ -214,6 +214,44 @@ async def story_items(s: AsyncSession, user_id: str) -> list[dict]:
     return d.get("itemList") or []
 
 
+def item_meta(it: dict) -> dict:
+    """Caption and counts from a TikTok item (web API / page JSON)."""
+    st = it.get("statsV2") or it.get("stats") or {}
+
+    def n(*keys):
+        for k in keys:
+            v = st.get(k)
+            try:
+                return int(v) if v is not None else None
+            except (TypeError, ValueError):
+                continue
+        return None
+    return {"caption": it.get("desc") or "", "views": n("playCount"), "likes": n("diggCount"),
+            "comments": n("commentCount"), "shares": n("shareCount")}
+
+
+# yt-dlp prints this line (tab-separated JSON fields) for every post it saves.
+META_TEMPLATE = "after_move:META\t%(id)j\t%(description)j\t%(view_count)j\t%(like_count)j\t%(comment_count)j\t%(repost_count)j"
+
+
+def parse_meta_line(line: str) -> tuple[str, dict] | None:
+    parts = line.split("\t")
+    if len(parts) != 7 or parts[0] != "META":
+        return None
+    try:
+        vals = [json.loads(p) if p not in ("", "NA") else None for p in parts[1:]]
+    except ValueError:
+        return None
+    item_id, caption, views, likes, comments, shares = vals
+    if not item_id:
+        return None
+
+    def num(v):
+        return v if isinstance(v, int) else None
+    return str(item_id), {"caption": caption if isinstance(caption, str) else "", "views": num(views),
+                          "likes": num(likes), "comments": num(comments), "shares": num(shares)}
+
+
 async def item_detail(s: AsyncSession, username: str, item_id: str) -> dict:
     """Full item JSON scraped from its web page (used for photo/slideshow posts yt-dlp can't do)."""
     r = await s.get(f"https://www.tiktok.com/@{username}/video/{item_id}")
@@ -281,12 +319,13 @@ async def ytdlp_version() -> str:
     return out.decode().strip() or "?"
 
 
-async def run_ytdlp(args: list[str], tag: str, proxy: str = "", raw: bool = False, login: bool = False
-                    ) -> tuple[int, list[str], list[str]]:
+async def run_ytdlp(args: list[str], tag: str, proxy: str = "", raw: bool = False, login: bool = False,
+                    meta: dict | None = None) -> tuple[int, list[str], list[str]]:
     """Run yt-dlp, return (exit code, saved file paths, error lines).
 
     Callers pass `--print after_move:filepath` so every finished file is echoed on stdout.
     With raw=True every other stdout line is returned instead of saved files.
+    Pass a dict as `meta` (and `--print META_TEMPLATE`) to collect each saved post's caption and counts.
     """
     proc = await asyncio.create_subprocess_exec(
         *ytdlp_cmd(proxy, login), *args, env=ytdlp_env(),
@@ -305,6 +344,9 @@ async def run_ytdlp(args: list[str], tag: str, proxy: str = "", raw: bool = Fals
                 log.warning("[%s] %s", tag, line[:300])
         elif line.startswith("WARNING"):
             log.debug("[%s] %s", tag, line)
+        elif line.startswith("META\t"):
+            if meta is not None and (m := parse_meta_line(line)):
+                meta[m[0]] = m[1]
         elif raw:
             saved.append(line)
         elif os.path.isfile(line) and os.path.realpath(line).startswith(root):

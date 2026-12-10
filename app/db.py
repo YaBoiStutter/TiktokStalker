@@ -50,6 +50,18 @@ CREATE TABLE IF NOT EXISTS files (
     mtime    REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS files_by_user ON files (username);
+CREATE TABLE IF NOT EXISTS captions (
+    username   TEXT NOT NULL,
+    kind       TEXT NOT NULL,
+    item_id    TEXT NOT NULL,
+    caption    TEXT,
+    views      INTEGER,
+    likes      INTEGER,
+    comments   INTEGER,
+    shares     INTEGER,
+    fetched_at REAL,
+    PRIMARY KEY (username, kind, item_id)
+);
 CREATE TABLE IF NOT EXISTS media (
     path     TEXT PRIMARY KEY,
     mtime    REAL,
@@ -192,6 +204,41 @@ class DB:
         return self.conn.execute(
             "SELECT 1 FROM seen WHERE username = ? AND kind = ? AND item_id = ?", (username, kind, item_id)
         ).fetchone() is not None
+
+    # ---- captions: the text under a post, and its numbers when it was saved ----
+    def save_caption(self, username: str, kind: str, item_id: str, meta: dict) -> None:
+        self.conn.execute(
+            "INSERT OR REPLACE INTO captions (username, kind, item_id, caption, views, likes, comments, shares, "
+            "fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (username, kind, str(item_id), meta.get("caption") or "", meta.get("views"), meta.get("likes"),
+             meta.get("comments"), meta.get("shares"), time.time()),
+        )
+
+    def captions(self, username: str, kind: str, ids: list[str]) -> dict[str, dict]:
+        out = {}
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            q = ",".join("?" * len(chunk))
+            for r in self.conn.execute(
+                f"SELECT * FROM captions WHERE username = ? AND kind = ? AND item_id IN ({q})",
+                (username, kind, *chunk),
+            ):
+                out[r["item_id"]] = dict(r)
+        return out
+
+    def delete_caption(self, username: str, kind: str, item_id: str) -> None:
+        self.conn.execute("DELETE FROM captions WHERE username = ? AND kind = ? AND item_id = ?",
+                          (username, kind, item_id))
+
+    def prune_captions(self) -> int:
+        """Forget captions of items that are no longer on disk (deleted outside the app).
+        Only rows over a day old, so a download that's still being indexed isn't caught."""
+        cur = self.conn.execute(
+            "DELETE FROM captions WHERE fetched_at < ? AND NOT EXISTS (SELECT 1 FROM files f "
+            "WHERE f.username = captions.username AND f.kind = captions.kind AND f.item = captions.item_id)",
+            (time.time() - 86400,),
+        )
+        return cur.rowcount
 
     def mark_seen(self, username: str, kind: str, item_id: str) -> None:
         self.conn.execute(

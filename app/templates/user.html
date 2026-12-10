@@ -78,6 +78,10 @@
       <div id="lb-stage" class="lb-stage"></div>
       <button type="button" class="lb-nav next" id="lb-next" aria-label="Next">&rsaquo;</button>
     </div>
+    <div class="lb-cap" id="lb-cap" hidden>
+      <div class="lb-captext" id="lb-captext"></div>
+      <div class="lb-stats" id="lb-stats"></div>
+    </div>
     <div class="lb-foot" id="lb-foot"></div>
   </div>
 </div>
@@ -173,6 +177,78 @@
   const title = document.getElementById("lb-title"), foot = document.getElementById("lb-foot");
   const dl = document.getElementById("lb-dl"), tt = document.getElementById("lb-tt");
   let cur = -1, photo = 0, opener = null;
+  const capBox = document.getElementById("lb-cap"), capText = document.getElementById("lb-captext");
+  const capStats = document.getElementById("lb-stats"), win = lb.querySelector(".lb-win");
+
+  // ---- caption under the player: the text people write under a post ----
+  function big(n) {
+    if (n == null) return "?";
+    if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1).replace(/\.0$/, "") + "M";
+    if (n >= 1e4) return (n / 1e3).toFixed(n >= 1e5 ? 0 : 1).replace(/\.0$/, "") + "K";
+    return n.toLocaleString();
+  }
+  function linkify(text) {  // #tags and @names become links; everything else stays plain text
+    const frag = document.createDocumentFragment();
+    text.split(/([#@][\p{L}\p{N}_.]+)/u).forEach((part, i) => {
+      if (i % 2 === 0) { if (part) frag.appendChild(document.createTextNode(part)); return; }
+      const a = document.createElement("a");
+      const name = part.slice(1).replace(/\.+$/, "");
+      a.href = part[0] === "#" ? `https://www.tiktok.com/tag/${encodeURIComponent(name)}`
+                               : `https://www.tiktok.com/@${encodeURIComponent(name)}`;
+      a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = part;
+      a.className = part[0] === "#" ? "tag" : "at";
+      frag.appendChild(a);
+    });
+    return frag;
+  }
+  function showCap(it) {
+    const c = it.cap;
+    capText.textContent = ""; capStats.textContent = ""; capBox.classList.remove("loading", "none");
+    if (!c && !it.can_fetch) { capBox.hidden = true; win.classList.remove("has-cap"); return; }
+    capBox.hidden = false; win.classList.add("has-cap");
+    if (!c) {
+      capBox.classList.add("loading"); capText.textContent = "Getting the caption from TikTok\u2026";
+      fetchCap(it); return;
+    }
+    if (c.caption) capText.appendChild(linkify(c.caption));
+    else { capBox.classList.add("none"); capText.textContent = "No caption."; }
+    const bits = [["\u25B6", c.views, "views"], ["\u2665", c.likes, "likes"], ["\u2709", c.comments, "comments"],
+                  ["\u21AA", c.shares, "shares"]].filter(b => b[1] != null);
+    bits.forEach(([ico, n, what]) => {
+      const s = document.createElement("span");
+      s.title = `${n.toLocaleString()} ${what}`;
+      s.innerHTML = `<i aria-hidden="true">${ico}</i> `;
+      s.appendChild(document.createTextNode(big(n)));
+      s.setAttribute("aria-label", s.title);
+      capStats.appendChild(s);
+    });
+    if (bits.length && c.when) {
+      const w = document.createElement("span"); w.className = "asof"; w.textContent = `as of ${c.when}`;
+      capStats.appendChild(w);
+    }
+  }
+  function fetchCap(it) {
+    if (it.capJob) return;
+    it.capJob = fetch(`${BASE}/caption?id=${encodeURIComponent(it.id)}`, {credentials: "same-origin"})
+      .then(r => r.json().catch(() => ({})))
+      .then(j => {
+        if (j.ok) { it.cap = j; it.can_fetch = false; setCardCap(it); }
+        else { it.capMsg = j.msg || "Couldn't get the caption."; }
+      })
+      .catch(() => { it.capMsg = "Couldn't get the caption."; })
+      .finally(() => {
+        it.capJob = null;
+        if (ITEMS[cur] !== it) return;
+        if (it.cap) showCap(it);
+        else { capBox.classList.remove("loading"); capBox.classList.add("none"); capText.textContent = it.capMsg; it.can_fetch = false; }
+      });
+  }
+  function setCardCap(it) {
+    const card = grid && grid.querySelector(`.card[data-i="${ITEMS.indexOf(it)}"] .cmeta`);
+    if (!card || !it.cap || !it.cap.caption || card.querySelector(".ccap")) return;
+    const d = document.createElement("div"); d.className = "ccap"; d.title = it.cap.caption; d.textContent = it.cap.caption;
+    card.appendChild(d);
+  }
 
   function live() { return ITEMS.map((it, i) => i).filter(i => !ITEMS[i].gone); }
   function show() {
@@ -197,6 +273,7 @@
       const p = document.createElement("p"); p.className = "lb-msg"; p.textContent = "No preview for this file."; stage.appendChild(p);
     }
     title.textContent = it.title;
+    showCap(it);
     dl.href = src;
     tt.hidden = !it.tiktok; if (it.tiktok) tt.href = it.tiktok;
     const pos = live().indexOf(cur) + 1;

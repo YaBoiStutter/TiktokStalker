@@ -308,6 +308,8 @@ class Worker:
         rows = await asyncio.to_thread(scan)
         self.db.replace_files(rows)
         media.prune(self.db)
+        if n := self.db.prune_captions():
+            log.info("forgot %d caption(s) of files that are gone", n)
         sizes: dict[str, int] = {}
         for r in rows:
             sizes[r[1]] = sizes.get(r[1], 0) + r[5]
@@ -732,22 +734,26 @@ class Worker:
             "--download-archive", str(archive),
             "-f", tiktok.VIDEO_ONLY,  # slideshows fail here and are saved as images instead
             "--print", "after_move:filepath",
+            "--print", tiktok.META_TEMPLATE,  # caption + counts of each saved post
             "-o", str(posts_dir / "%(upload_date)s_%(id)s.%(ext)s"),
         ]
+        meta: dict[str, dict] = {}
         if limit > 0:
             args += ["--playlist-end", str(int(limit))]
         login = bool(a["needs_login"])
         async with self.limiter:
             what = "backfilling latest %s posts" % (limit or "all") if backfill else "checking posts"
             log.info("[%s] %s%s", username, what, " (first run)" if first and not backfill else "")
-            code, saved, errors = await tiktok.run_ytdlp(args + [target], username, s["proxy"], login=login)
+            code, saved, errors = await tiktok.run_ytdlp(args + [target], username, s["proxy"], login=login,
+                                                         meta=meta)
             if (not login and not saved and tiktok.has_cookies()
                     and any(tiktok.LOGIN_RE.search(e) for e in errors)):
                 # Private account: from now on this account (and only this one) uses the cookies.
                 log.info("[%s] private account - using your cookies for it from now on", username)
                 login = True
                 self.db.update_account(username, needs_login=1)
-                code, saved, errors = await tiktok.run_ytdlp(args + [target], username, s["proxy"], login=True)
+                code, saved, errors = await tiktok.run_ytdlp(args + [target], username, s["proxy"], login=True,
+                                                             meta=meta)
             saved = [p for p in saved if p not in before]
             photo_ids = [m.group(1) for e in errors for m in [tiktok.NO_FORMATS_RE.search(e)] if m]
             n_photos = (await self._save_photo_posts(username, photo_ids, s["proxy"], login)
@@ -758,6 +764,8 @@ class Worker:
                 # Mark older posts inside the scan window as done, so the next check
                 # doesn't backfill them and ignore the "initial posts" setting.
                 await self._archive_only(target, limit + 1, window, username, s["proxy"], login)
+        for item_id, m in meta.items():
+            self.db.save_caption(username, "posts", item_id, m)
         errors = [e for e in errors if not tiktok.NO_FORMATS_RE.search(e)]
         total = len(saved) + n_photos
         if total:
@@ -818,6 +826,7 @@ class Worker:
                     day = time.strftime("%Y%m%d", time.localtime(int(it.get("createTime") or time.time())))
                     if not await self._save_images(sess, username, it, outdir / f"{day}_{item_id}"):
                         raise tiktok.TikTokError("no images in item")
+                    self.db.save_caption(username, "posts", item_id, tiktok.item_meta(it))
                     # record in yt-dlp's archive so it skips this post from now on
                     with open(config.ARCHIVE_PATH, "a") as f:
                         f.write(f"tiktok {item_id}\n")
@@ -861,6 +870,7 @@ class Worker:
                 try:
                     await self._save_story(sess, username, it, stem, s["proxy"], login)
                     self.db.mark_seen(username, "story", sid)
+                    self.db.save_caption(username, "stories", sid, tiktok.item_meta(it))
                     new += 1
                 except Exception as e:
                     log.warning("[%s] story %s failed: %s", username, sid, e)

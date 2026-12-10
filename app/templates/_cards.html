@@ -10,6 +10,7 @@
     <div title="{{ it.ts|stamp }}"><b>{{ it.ts|day }}</b></div>
     <div class="grey">{{ it.ts|ago }}</div>
     <div class="grey">{{ it.bytes|size }}<span class="res">{% if it.info and it.info|resolution %} &middot; {{ it.info|resolution }}{% endif %}</span></div>
+    {% if it.caption %}<div class="ccap" title="{{ it.caption }}">{{ it.caption }}</div>{% endif %}
   </div>
   <div class="cbtns">
     {% if it.tiktok %}<a href="{{ it.tiktok }}" target="_blank" rel="noopener noreferrer" title="Open this post on TikTok">TikTok&nbsp;&#8599;</a>{% else %}<span></span>{% endif %}

@@ -22,7 +22,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
-from . import config, holidays, logbuf, media, stats, updates
+from . import config, holidays, logbuf, media, stats, tiktok, updates
 from .db import DB
 from .tiktok import normalize_username
 from .worker import Worker, avatar_path, post_limit, scan_user
@@ -514,14 +514,27 @@ def batch(request: Request, items: list[dict]) -> tuple[list[dict], int, int | N
     return items[start:end], start, (end if end < len(items) else None)
 
 
+def caption_json(row: dict | None) -> dict | None:
+    if not row:
+        return None
+    return {"caption": row.get("caption") or "", "views": row.get("views"), "likes": row.get("likes"),
+            "comments": row.get("comments"), "shares": row.get("shares"), "when": day(row.get("fetched_at"))}
+
+
 def prepare(username: str, kind: str, shown: list[dict]) -> list[dict]:
-    """Attach cached video info and TikTok links to grid items; returns what the viewer needs."""
+    """Attach cached video info, captions and TikTok links to grid items; returns what the viewer needs."""
     info = media.known(db, [g["primary"] for g in shown])
+    caps = db.captions(username, kind, [g["id"] for g in shown if g["id"]])
     play = []
     for g in shown:
         g["info"] = info.get(g["primary"])
         g["tiktok"] = tiktok_url(username, g)
+        cap = caps.get(g["id"]) if g["id"] else None
+        g["caption"] = (cap or {}).get("caption") or ""
         play.append({
+            "id": g["id"], "cap": caption_json(cap),
+            # older posts saved before captions were kept: the viewer asks for it when opened
+            "can_fetch": bool(kind == "posts" and g["id"] and not cap),
             "type": g["type"], "src": "/file/" + quote(g["primary"]),
             "images": ["/file/" + quote(p) for p in g["images"]] if g["type"] == "photos" else [],
             "ts_file": g["primary"].endswith(".ts"), "tiktok": g["tiktok"],
@@ -588,6 +601,48 @@ async def user_more(request: Request):
     play = prepare(username, kind, shown)
     html = templates.get_template("_cards.html").render(items=shown, offset=start)
     return JSONResponse({"html": html, "play": play, "next": nxt})
+
+
+_caption_jobs: dict[str, asyncio.Task] = {}
+_caption_failed: dict[str, float] = {}
+
+
+async def _fetch_caption(username: str, item_id: str) -> dict:
+    a = db.account(username) or {}
+    async with tiktok.new_session(db.settings()["proxy"], login=bool(a.get("needs_login"))) as sess:
+        it = await tiktok.item_detail(sess, username, item_id)
+    meta = tiktok.item_meta(it)
+    db.save_caption(username, "posts", item_id, meta)
+    return meta
+
+
+@route("/u/{username}/caption")
+async def user_caption(request: Request):
+    """Caption of an older saved post (from before captions were kept): fetched from TikTok once, then kept."""
+    username = normalize_username(request.path_params["username"])
+    item_id = request.query_params.get("id", "")
+    if not username or not item_id.isdigit():
+        return JSONResponse({"ok": False}, status_code=404)
+    row = db.captions(username, "posts", [item_id]).get(item_id)
+    if not row:
+        if not db.conn.execute("SELECT 1 FROM files WHERE username = ? AND kind = 'posts' AND item = ?",
+                               (username, item_id)).fetchone():
+            return JSONResponse({"ok": False}, status_code=404)
+        key = f"{username}/{item_id}"
+        if time.time() - _caption_failed.get(key, 0) < 600:  # failed recently: don't keep asking TikTok
+            return JSONResponse({"ok": False, "msg": "TikTok didn't send the caption. Try again later."}, status_code=502)
+        job = _caption_jobs.get(key)
+        if job is None:
+            job = _caption_jobs[key] = asyncio.create_task(_fetch_caption(username, item_id))
+            job.add_done_callback(lambda _t: _caption_jobs.pop(key, None))
+        try:
+            await asyncio.shield(job)
+        except Exception as e:
+            _caption_failed[key] = time.time()
+            log.info("[%s] couldn't fetch the caption of %s: %s", username, item_id, e)
+            return JSONResponse({"ok": False, "msg": "TikTok didn't send the caption. Try again later."}, status_code=502)
+        row = db.captions(username, "posts", [item_id]).get(item_id)
+    return JSONResponse({"ok": True, **(caption_json(row) or {})})
 
 
 @route("/u/{username}/limit", "POST")
@@ -688,6 +743,8 @@ async def delete_item(request: Request):
                 f.write(line + "\n")
     elif kind == "stories" and it["id"]:
         db.mark_seen(username, "story", it["id"])
+    if it["id"]:
+        db.delete_caption(username, kind, it["id"])
     if db.account(username):
         db.conn.execute(f"UPDATE accounts SET {COUNT_FIELD[kind]} = MAX(0, {COUNT_FIELD[kind]} - 1) "
                         "WHERE username = ?", (username,))

@@ -3,6 +3,12 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.1 - 2026-12-10
+- The video viewer shows the post's caption, with #tags and @names you can click
+- Views, likes, comments and shares are kept from when each post was saved
+- Posts saved before this get their caption from TikTok the first time you open them
+- Captions of deleted posts are tidied away automatically
+
 ## 1.2.0 - 2026-12-10
 - Tells you when a new version is out, with a little update box in the corner
 - Records 18+ lives that TikTok's video server refused, and says why if it still can't
