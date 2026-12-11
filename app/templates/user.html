@@ -50,9 +50,49 @@
   {% for k, label in kinds %}
   <a href="?kind={{ k }}" class="{{ 'on' if k == kind }}" role="tab" aria-selected="{{ 'true' if k == kind else 'false' }}">{{ label }} <span class="n" data-count="{{ k }}">{{ counts[k] }}</span></a>
   {% endfor %}
+  <a href="?kind=info" class="{{ 'on' if kind == 'info' }}" role="tab" aria-selected="{{ 'true' if kind == 'info' else 'false' }}"
+     {% if bio_new %}title="Their bio changed in the last week"{% endif %}>Info{% if bio_new %} <span class="new">NEW</span>{% endif %}</a>
 </div>
 <div class="section tabbed">
-  {% if not items %}
+  {% if kind == 'info' %}
+  {% set pchk = a.profile_checked if a else None %}
+  <table class="kv pinfo">
+    <tr><td class="k">Name:</td><td>{{ (a.nickname if a else '') or '-' }}</td></tr>
+    <tr><td class="k">Bio:</td><td class="biotext">{% if a and a.bio %}{{ a.bio }}{% elif pchk %}<span class="grey">(empty)</span>{% else %}<span class="grey">not checked yet</span>{% endif %}</td></tr>
+    {% if a and a.bio_link %}<tr><td class="k">Link in bio:</td><td><a href="{{ a.bio_link if '://' in a.bio_link else 'https://' ~ a.bio_link }}" target="_blank" rel="noopener noreferrer nofollow">{{ a.bio_link }}&nbsp;&#8599;</a></td></tr>{% endif %}
+    {% if pchk %}
+    <tr><td class="k">Followers:</td><td><b>{{ a.followers|num }}</b> followers &middot; <b>{{ a.following|num }}</b> following &middot; <b>{{ a.hearts|num }}</b> likes &middot; <b>{{ a.videos|num }}</b> posts on TikTok</td></tr>
+    {% endif %}
+    <tr><td class="k">Checked:</td><td>{% if pchk %}{{ pchk|ago }}{% else %}not yet{% endif %}
+      <span class="help">Their profile is looked at once a day{% if a and a.enabled %} (and when you press Check now){% endif %}. A change to their bio or name is added to the history below.</span></td></tr>
+  </table>
+
+  <h3 class="ihead">Bio history{% if bios|length > 1 %} <span class="grey">&middot; {{ bios|length - 1 }} change{{ 's' if bios|length > 2 }}</span>{% endif %}</h3>
+  {% if not bios %}
+  <p class="grey empty-grid">Nothing yet. The first look at their profile happens within a few minutes of adding them.</p>
+  {% else %}
+  <ol class="biolog">
+    {% for b in bios %}
+    <li class="bio{{ ' cur' if b.current }}">
+      <div class="bhead">
+        <b>{{ 'Current bio' if b.current else 'Old bio' }}</b>
+        {% if b.current and bios|length > 1 %}<span class="new">CHANGED</span>{% endif %}
+        <span class="bwhen">{{ b.when }} &middot; {{ b.span|safe }}</span>
+      </div>
+      <div class="btext">{% if b.value %}{{ b.value }}{% else %}<span class="grey">(empty)</span>{% endif %}</div>
+    </li>
+    {% endfor %}
+  </ol>
+  {% if bios|length == 1 %}<p class="grey small">Only one so far. When they change it, the new one appears on top and this one moves down.</p>{% endif %}
+  {% endif %}
+
+  {% if names|length > 1 %}
+  <h3 class="ihead">Name history <span class="grey">&middot; {{ names|length - 1 }} change{{ 's' if names|length > 2 }}</span></h3>
+  <table class="namelog">
+    {% for n in names %}<tr class="{{ 'cur' if n.current }}"><td class="nv">{{ n.value or '(empty)' }}</td><td class="grey">{{ n.when }} &middot; {{ n.span|safe }}</td></tr>{% endfor %}
+  </table>
+  {% endif %}
+  {% elif not items %}
   <p class="grey empty-grid">No {{ kind }} saved{% if kind == 'stories' %} - stories are saved as they're posted, and vanish from TikTok after 24 hours{% elif kind == 'lives' %} - lives are recorded while they happen{% endif %}.</p>
   {% else %}
   <div class="mgrid" id="mgrid">
@@ -99,7 +139,7 @@
   const BASE = `/u/${encodeURIComponent(USER)}`;
   const grid = document.getElementById("mgrid");
   let next = {{ next_offset|tojson }};      // offset of the next batch on the server, null at the end
-  let total = {{ counts[kind] }};
+  let total = {{ counts.get(kind, 0) }};
   {% if msg %}
   toast({{ msg|tojson }});
   { const u = new URL(location.href); u.searchParams.delete("msg"); history.replaceState(null, "", u); }  // not again on refresh

@@ -491,3 +491,30 @@ body.upd-open #totop { bottom: calc(var(--updh, 0px) + 30px); }
 .lb-audio .note { color: #2c2c5a; font-size: 16px; }
 .lb-audio audio { flex: 1; height: 28px; min-width: 0; }
 .lb-msg .big { display: block; font-size: 42px; line-height: 1.1; margin-bottom: 6px; }
+
+/* ---- account page: Info tab (profile and bio history) ---- */
+.subtabs .new { font-size: 9px; padding: 0 3px; vertical-align: 1px; }
+table.kv.pinfo td.k { width: 18%; }
+.biotext { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ihead { margin: 16px 0 8px; font: bold 12px Verdana, Tahoma, Arial, sans-serif; color: #2c2c5a;
+         border-bottom: 1px dotted #b8b8d0; padding-bottom: 3px; }
+.ihead .grey { font-weight: normal; }
+.biolog { list-style: none; margin: 0; padding: 0 0 0 14px; position: relative; }
+.biolog::before { content: ""; position: absolute; left: 4px; top: 10px; bottom: 10px; border-left: 2px dotted #9999cc; }
+.bio { position: relative; margin: 0 0 10px; background: #f4f4f8; border: 2px outset #fff; }
+.bio::before { content: ""; position: absolute; left: -15px; top: 9px; width: 8px; height: 8px; background: #d4d0c8;
+               border: 2px outset #fff; }
+.bio.cur::before { background: #2c2c5a; }
+.bhead { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 3px 8px; background: #e4e4ee;
+         border-bottom: 1px solid #c8c8dc; font-size: 11px; }
+.bio.cur .bhead { background: #2c2c5a; color: #fff; }
+.bwhen { margin-left: auto; color: #555; }
+.bio.cur .bwhen { color: #ccccee; }
+.btext { margin: 6px 8px 8px; padding: 6px 8px; background: #fff; border: 2px inset #e8e8f2; white-space: pre-wrap;
+         overflow-wrap: anywhere; font-size: 13px; line-height: 1.45; min-height: 1.45em; }
+.bio:not(.cur) .btext { color: #444; }
+.namelog { border-collapse: collapse; font-size: 12px; }
+.namelog td { padding: 3px 10px 3px 0; border-bottom: 1px solid #e4e4ee; }
+.namelog .nv { font-weight: bold; }
+.namelog tr:not(.cur) .nv { font-weight: normal; color: #555; }
+@media (max-width: 640px) { .bwhen { margin-left: 0; width: 100%; } table.kv.pinfo td.k { width: auto; } }

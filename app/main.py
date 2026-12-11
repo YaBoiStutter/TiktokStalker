@@ -103,6 +103,7 @@ templates.env.filters["hms"] = hms
 templates.env.filters["duration"] = duration
 templates.env.filters["resolution"] = resolution
 templates.env.filters["day"] = day
+templates.env.filters["num"] = lambda n: "?" if n is None else f"{int(n):,}"
 templates.env.filters["stamp"] = stamp
 # Changes whenever style.css does, so browsers never keep an old copy after an update.
 templates.env.globals["app_version"] = config.APP_VERSION
@@ -571,6 +572,27 @@ def _user_kind(request: Request, counts: dict) -> str:
     return kind
 
 
+def profile_timeline(rows: list[dict]) -> list[dict]:
+    """Bio (or name) history, newest first, with plain-English 'when' lines."""
+    out = []
+    for i, r in enumerate(rows):
+        older = rows[i + 1] if i + 1 < len(rows) else None
+        newer = rows[i - 1] if i else None
+        if older is None:
+            when = f"First seen {day(r['first_seen'])}"
+        elif day(older["last_seen"]) == day(r["first_seen"]) or r["first_seen"] - older["last_seen"] < 36 * 3600:
+            when = f"Changed {day(r['first_seen'])}"
+        else:
+            when = f"Changed between {day(older['last_seen'])} and {day(r['first_seen'])}"
+        if newer is None:
+            span = f"current, last seen {ago(r['last_seen'])}"
+        else:
+            days = max(0, round((newer["first_seen"] - r["first_seen"]) / 86400))
+            span = f"until {day(r['last_seen'])}" + (f" &middot; about {days} day{'s' if days != 1 else ''}" if days else "")
+        out.append({**r, "when": when, "span": span, "current": newer is None})
+    return out
+
+
 @route("/u/{username}")
 async def user_page(request: Request):
     username = normalize_username(request.path_params["username"])
@@ -579,9 +601,14 @@ async def user_page(request: Request):
     if not a and not items:
         return home(request, f"There's nothing saved for @{username}.")
     summary = user_summary(username, items)
-    kind = _user_kind(request, summary["counts"])
-    shown, _, nxt = batch(request, [g for g in items if g["kind"] == kind])
-    play = prepare(username, kind, shown)
+    bios = profile_timeline(db.profile_history(username, "bio"))
+    names = profile_timeline(db.profile_history(username, "name"))
+    if request.query_params.get("kind") == "info":
+        kind, shown, nxt, play = "info", [], None, []
+    else:
+        kind = _user_kind(request, summary["counts"])
+        shown, _, nxt = batch(request, [g for g in items if g["kind"] == kind])
+        play = prepare(username, kind, shown)
     try:
         has_avatar = avatar_path(username).exists()
     except OSError:
@@ -590,7 +617,8 @@ async def user_page(request: Request):
     return page(request, "user.html", username=username, a=a, kind=kind, kinds=KINDS, items=shown,
                 offset=0, next_offset=nxt, play=play, has_avatar=has_avatar,
                 limit=post_limit(a, s) if a else None, default_limit=post_limit({}, s),
-                msg=request.query_params.get("msg"), **summary)
+                msg=request.query_params.get("msg"), bios=bios, names=names,
+                bio_new=len(bios) > 1 and time.time() - bios[0]["first_seen"] < 7 * 86400, **summary)
 
 
 @route("/u/{username}/items")

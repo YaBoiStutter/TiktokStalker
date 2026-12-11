@@ -119,7 +119,21 @@ async def user_detail(s: AsyncSession, username: str) -> dict:
     user = (detail.get("userInfo") or {}).get("user") or {}
     if not user.get("id"):
         raise UserNotFound("user not found - check the spelling of the username")
+    st = (detail.get("userInfo") or {}).get("statsV2") or (detail.get("userInfo") or {}).get("stats") or {}
+
+    def n(*keys):
+        for k in keys:
+            try:
+                if st.get(k) is not None:
+                    return int(st[k])
+            except (TypeError, ValueError):
+                pass
+        return None
     return {
+        "signature": user.get("signature") or "",
+        "bio_link": ((user.get("bioLink") or {}).get("link") or ""),
+        "followers": n("followerCount"), "following": n("followingCount"),
+        "hearts": n("heartCount", "heart"), "videos": n("videoCount"),
         "user_id": str(user["id"]),
         "sec_uid": user.get("secUid"),
         "nickname": user.get("nickname"),

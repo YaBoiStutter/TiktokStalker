@@ -3,6 +3,11 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.3 - 2026-12-11
+- New Info tab on each account: their bio, link, followers, following and likes
+- Bios are checked once a day, and every change is kept in a bio history (display names too)
+- The Info tab shows NEW when someone changed their bio in the last week
+
 ## 1.2.2 - 2026-12-11
 - Photo slideshows that older versions saved as just their sound now get their photos too, a few per check
 - Slideshows play their sound in the viewer while you look through the photos

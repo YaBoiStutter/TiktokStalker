@@ -33,8 +33,24 @@ CREATE TABLE IF NOT EXISTS accounts (
     last_error    TEXT,
     error_at      REAL,
     added_at      REAL,
-    post_limit    INTEGER
+    post_limit    INTEGER,
+    bio           TEXT,
+    bio_link      TEXT,
+    followers     INTEGER,
+    following     INTEGER,
+    hearts        INTEGER,
+    videos        INTEGER,
+    profile_checked REAL
 );
+CREATE TABLE IF NOT EXISTS profile_history (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    username   TEXT NOT NULL,
+    field      TEXT NOT NULL,
+    value      TEXT NOT NULL,
+    first_seen REAL NOT NULL,
+    last_seen  REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS profile_by_user ON profile_history (username, field, first_seen);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS seen (
     username TEXT, kind TEXT, item_id TEXT, at REAL,
@@ -97,6 +113,7 @@ ACCOUNT_FIELDS = {
     "posts_initialized", "last_posts", "last_stories", "last_live", "next_posts",
     "next_stories", "next_live", "is_live", "n_posts", "n_stories", "n_lives",
     "last_error", "error_at", "needs_login", "bytes", "post_limit",
+    "bio", "bio_link", "followers", "following", "hearts", "videos", "profile_checked",
 }
 
 
@@ -156,6 +173,30 @@ class DB:
         if field not in ("n_posts", "n_stories", "n_lives"):
             raise ValueError(field)
         self.conn.execute(f"UPDATE accounts SET {field} = {field} + ? WHERE username = ?", (n, username))
+
+    # ---- profile history: each bio / display name an account has had, and when we saw it ----
+    def record_profile(self, username: str, field: str, value: str, now: float | None = None) -> bool:
+        """Note today's value. Returns True if it differs from the last one we saw (a change)."""
+        now = now or time.time()
+        last = self.conn.execute(
+            "SELECT id, value FROM profile_history WHERE username = ? AND field = ? ORDER BY first_seen DESC, id DESC LIMIT 1",
+            (username, field),
+        ).fetchone()
+        if last and last["value"] == value:
+            self.conn.execute("UPDATE profile_history SET last_seen = ? WHERE id = ?", (now, last["id"]))
+            return False
+        self.conn.execute(
+            "INSERT INTO profile_history (username, field, value, first_seen, last_seen) VALUES (?, ?, ?, ?, ?)",
+            (username, field, value, now, now),
+        )
+        return last is not None
+
+    def profile_history(self, username: str, field: str) -> list[dict]:
+        """Newest first."""
+        return [dict(r) for r in self.conn.execute(
+            "SELECT * FROM profile_history WHERE username = ? AND field = ? ORDER BY first_seen DESC, id DESC",
+            (username, field),
+        )]
 
     def delete_account(self, username: str) -> None:
         self.conn.execute("DELETE FROM accounts WHERE username = ?", (username,))

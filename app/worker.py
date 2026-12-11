@@ -167,6 +167,7 @@ class Worker:
         self.total_bytes: int | None = None  # whole downloads folder; None until the first count
         self.counted_at: float | None = None
         self.fails: dict[tuple[str, str], int] = {}  # consecutive failures per (username, kind)
+        self.profile_busy: set[str] = set()
         self.photo_retry: dict[str, float] = {}  # slideshow id -> last try at fetching its missing photos
         self.busy: set[tuple[str, str]] = set()
         self.tasks: set[asyncio.Task] = set()
@@ -188,6 +189,7 @@ class Worker:
 
     def check_now(self, username: str) -> None:
         self.db.update_account(username, next_posts=0, next_stories=0, next_live=0)
+        self._spawn(self._check_profile(username))
         self.poke()
 
     async def stop_recording(self, username: str) -> bool:
@@ -228,6 +230,7 @@ class Worker:
     async def run(self) -> None:
         self._spawn(self._ytdlp_updater())
         self._spawn(self.updates.loop())
+        self._spawn(self._profile_loop())
         await self._cleanup_leftovers()  # before the first check, so no live download gets touched
         self._spawn(self._size_counter())
         log.info("worker started")
@@ -426,6 +429,53 @@ class Worker:
             os.replace(tmp, dest)
         except Exception as e:
             log.debug("[%s] profile picture download failed: %s", username, e)
+
+    # -- profile (bio, name, follower counts) --------------------------------
+    PROFILE_EVERY = 24 * 3600
+
+    async def _profile_loop(self) -> None:
+        """Look at each account's profile about once a day: a few at a time, spaced out, so it's gentle."""
+        await asyncio.sleep(30)
+        while True:
+            now = time.time()
+            due = sorted((a for a in self.db.accounts()
+                          if a["enabled"] and now - (a["profile_checked"] or 0) > self.PROFILE_EVERY),
+                         key=lambda a: a["profile_checked"] or 0)
+            for a in due[:4]:
+                await self._check_profile(a["username"])
+                await asyncio.sleep(8)
+            await asyncio.sleep(300)
+
+    async def _check_profile(self, username: str) -> None:
+        if username in self.profile_busy:
+            return
+        self.profile_busy.add(username)
+        try:
+            s = self.db.settings()
+            async with tiktok.new_session(s["proxy"]) as sess:
+                info = await tiktok.user_detail(sess, username)
+                if info.get("avatar") and self._avatar_due(username):
+                    await self._save_avatar(sess, username, info["avatar"])
+        except Exception as e:
+            log.debug("[%s] profile check failed: %s", username, e)
+            if self.db.account(username):  # try again in about an hour
+                self.db.update_account(username, profile_checked=time.time() - self.PROFILE_EVERY + 3600)
+            return
+        finally:
+            self.profile_busy.discard(username)
+        if not self.db.account(username):
+            return
+        now = time.time()
+        if self.db.record_profile(username, "bio", info["signature"], now):
+            log.info("[%s] changed their bio", username)
+        if info.get("nickname") is not None and self.db.record_profile(username, "name", info["nickname"], now):
+            log.info("[%s] changed their name to %r", username, info["nickname"])
+        self.db.update_account(
+            username, profile_checked=now, bio=info["signature"], bio_link=info["bio_link"],
+            followers=info["followers"], following=info["following"], hearts=info["hearts"],
+            videos=info["videos"], nickname=info["nickname"],
+            user_id=info["user_id"], sec_uid=info["sec_uid"],
+        )
 
     # -- live --------------------------------------------------------------
     async def _check_live(self, username: str) -> None:
