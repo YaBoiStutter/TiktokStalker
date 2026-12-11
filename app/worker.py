@@ -167,6 +167,7 @@ class Worker:
         self.total_bytes: int | None = None  # whole downloads folder; None until the first count
         self.counted_at: float | None = None
         self.fails: dict[tuple[str, str], int] = {}  # consecutive failures per (username, kind)
+        self.photo_retry: dict[str, float] = {}  # slideshow id -> last try at fetching its missing photos
         self.busy: set[tuple[str, str]] = set()
         self.tasks: set[asyncio.Task] = set()
         self.wake = asyncio.Event()
@@ -758,6 +759,12 @@ class Worker:
             photo_ids = [m.group(1) for e in errors for m in [tiktok.NO_FORMATS_RE.search(e)] if m]
             n_photos = (await self._save_photo_posts(username, photo_ids, s["proxy"], login)
                         if photo_ids else 0)
+            # Older versions saved only the sound of slideshows: fetch their photos too (a few per check).
+            repaired = 0
+            if missing := self._sound_only_posts(username):
+                repaired = await self._save_photo_posts(username, missing, s["proxy"], login)
+                if repaired:
+                    log.info("[%s] fetched the photos of %d older slideshow(s)", username, repaired)
             if backfill:
                 self._merge_archive(archive)
             elif first and 0 < limit < window:
@@ -780,6 +787,7 @@ class Worker:
         self.db.update_account(username, **fields)
         if total:
             log.info("[%s] %d new post(s)", username, total)
+        if total or repaired:
             await self._measure(username)
 
     @staticmethod
@@ -812,6 +820,18 @@ class Worker:
             with open(config.ARCHIVE_PATH, "a") as f:
                 f.writelines(f"tiktok {i}\n" for i in ids)
             log.info("[%s] skipped %d older post(s) (initial posts limit)", username, len(ids))
+
+    def _sound_only_posts(self, username: str, most: int = 10) -> list[str]:
+        """Slideshows with only their sound on disk; each one is tried at most once a day."""
+        now, out = time.time(), []
+        for g in media.items(self.db, username):
+            if g["kind"] == "posts" and g["type"] == "audio" and g["id"] \
+                    and now - self.photo_retry.get(g["id"], 0) > 86400:
+                self.photo_retry[g["id"]] = now
+                out.append(g["id"])
+                if len(out) >= most:
+                    break
+        return out
 
     async def _save_photo_posts(self, username: str, ids: list[str], proxy: str, login: bool = False) -> int:
         """Slideshow posts: yt-dlp finds no video, so scrape the images ourselves."""

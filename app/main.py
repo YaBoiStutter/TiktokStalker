@@ -501,7 +501,8 @@ def user_items(username: str) -> list[dict]:
 def tiktok_url(username: str, it: dict) -> str | None:
     if it["kind"] != "posts" or not it["id"]:
         return None
-    return f"https://www.tiktok.com/@{username}/{'photo' if it['type'] == 'photos' else 'video'}/{it['id']}"
+    slideshow = it["type"] in ("photos", "audio")
+    return f"https://www.tiktok.com/@{username}/{'photo' if slideshow else 'video'}/{it['id']}"
 
 
 def batch(request: Request, items: list[dict]) -> tuple[list[dict], int, int | None]:
@@ -537,6 +538,7 @@ def prepare(username: str, kind: str, shown: list[dict]) -> list[dict]:
             "can_fetch": bool(kind == "posts" and g["id"] and not cap),
             "type": g["type"], "src": "/file/" + quote(g["primary"]),
             "images": ["/file/" + quote(p) for p in g["images"]] if g["type"] == "photos" else [],
+            "audio": "/file/" + quote(g["audio"]) if g["audio"] else None,
             "ts_file": g["primary"].endswith(".ts"), "tiktok": g["tiktok"],
             "title": stamp(g["ts"]), "kind": kind,
         })
@@ -679,7 +681,7 @@ async def user_info(request: Request):
     items = user_items(username) if username else []
     kind = _user_kind(request, {k: 1 for k, _ in KINDS})
     shown, _, _ = batch(request, [g for g in items if g["kind"] == kind])
-    todo = [g for g in shown if g["type"] != "other"]
+    todo = [g for g in shown if g["type"] in ("video", "photos")]
     infos = await asyncio.gather(*(media.ensure(db, g["primary"]) for g in todo), return_exceptions=True)
     out = {}
     for g, i in zip(todo, infos):

@@ -78,6 +78,10 @@
       <div id="lb-stage" class="lb-stage"></div>
       <button type="button" class="lb-nav next" id="lb-next" aria-label="Next">&rsaquo;</button>
     </div>
+    <div class="lb-audio" id="lb-audio" hidden>
+      <span class="note" aria-hidden="true">&#9835;</span>
+      <audio id="lb-snd" controls loop preload="none"></audio>
+    </div>
     <div class="lb-cap" id="lb-cap" hidden>
       <div class="lb-captext" id="lb-captext"></div>
       <div class="lb-stats" id="lb-stats"></div>
@@ -105,6 +109,7 @@
   function wire(root) {
     root.querySelectorAll(".thumb").forEach(b => {
       const img = b.querySelector("img");
+      if (b.querySelector(".sound")) return b.classList.add("ready");
       if (!img) return b.classList.add("noimg");
       const done = () => b.classList.add(img.naturalWidth ? "ready" : "noimg");
       if (img.complete) done(); else { img.addEventListener("load", done); img.addEventListener("error", done); }
@@ -177,6 +182,12 @@
   const title = document.getElementById("lb-title"), foot = document.getElementById("lb-foot");
   const dl = document.getElementById("lb-dl"), tt = document.getElementById("lb-tt");
   let cur = -1, photo = 0, opener = null;
+  const sndBar = document.getElementById("lb-audio"), snd = document.getElementById("lb-snd");
+  function sound(it) {  // a slideshow's music keeps playing while you step through its photos
+    if (!it.audio) { sndBar.hidden = true; snd.pause(); snd.removeAttribute("src"); snd.load(); return; }
+    sndBar.hidden = false;
+    if (snd.getAttribute("src") !== it.audio) { snd.src = it.audio; snd.play().catch(() => {}); }
+  }
   const capBox = document.getElementById("lb-cap"), capText = document.getElementById("lb-captext");
   const capStats = document.getElementById("lb-stats"), win = lb.querySelector(".lb-win");
 
@@ -269,9 +280,16 @@
       const v = document.createElement("video");
       v.src = src; v.controls = true; v.autoplay = true; v.playsInline = true; v.preload = "auto";
       stage.appendChild(v);
+    } else if (it.type === "audio") {
+      const p = document.createElement("p");
+      p.className = "lb-msg";
+      p.innerHTML = '<b class="big">&#9835;</b>Only the sound of this slideshow was saved, by an older version of the app. ' +
+        "Its photos will be fetched at the account's next posts check.";
+      stage.appendChild(p);
     } else {
       const p = document.createElement("p"); p.className = "lb-msg"; p.textContent = "No preview for this file."; stage.appendChild(p);
     }
+    sound(it);
     title.textContent = it.title;
     showCap(it);
     dl.href = src;
@@ -291,6 +309,7 @@
   }
   function close() {
     lb.hidden = true; stage.textContent = ""; document.body.classList.remove("noscroll");
+    sound({});
     const card = grid && grid.querySelector(`.card[data-i="${cur}"] .thumb`);
     (card || opener) && (card || opener).focus({preventScroll: true});
   }

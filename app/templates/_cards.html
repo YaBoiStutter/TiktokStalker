@@ -2,8 +2,10 @@
 {% for it in items %}
 <div class="card" data-kind="{{ it.kind }}" data-key="{{ it.key }}" data-i="{{ offset + loop.index0 }}">
   <button type="button" class="thumb" aria-label="{{ 'View' if it.type == 'photos' else 'Play' }} {{ it.kind[:-1] if it.kind != 'stories' else 'story' }} from {{ it.ts|stamp }}">
-    {% if it.type != 'other' %}<img src="/thumb/{{ it.primary|urlencode }}" alt="" loading="lazy" decoding="async">{% endif %}
-    {% if it.type == 'photos' %}<span class="badge">{{ it.images|length }} photo{{ 's' if it.images|length != 1 }}</span>
+    {% if it.type in ('video', 'photos') %}<img src="/thumb/{{ it.primary|urlencode }}" alt="" loading="lazy" decoding="async">
+    {% elif it.type == 'audio' %}<span class="sound" aria-hidden="true"><b>&#9835;</b>Sound only<small>photos on the next check</small></span>{% endif %}
+    {% if it.type == 'photos' %}<span class="badge">{{ it.images|length }} photo{{ 's' if it.images|length != 1 }}{% if it.audio %} &#9835;{% endif %}</span>
+    {% elif it.type == 'audio' %}<span class="badge">sound</span>
     {% elif it.type == 'video' %}<span class="badge dur{{ '' if it.info else ' pending' }}">{{ it.info.duration|duration if it.info else '' }}</span>{% endif %}
   </button>
   <div class="cmeta">

@@ -22,6 +22,7 @@ THUMB_DIR = config.CONFIG_DIR / "thumbs"
 THUMB_WIDTH = 300
 VIDEO_EXT = {".mp4", ".webm", ".mov", ".mkv", ".ts", ".m4v"}
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic"}
+AUDIO_EXT = {".mp3", ".m4a", ".aac", ".opus", ".ogg", ".wav"}  # a slideshow's sound (older versions saved only this)
 
 _sem = asyncio.Semaphore(2)
 _inflight: dict[str, asyncio.Task] = {}
@@ -36,6 +37,10 @@ def is_video(path: str) -> bool:
 
 def is_image(path: str) -> bool:
     return Path(path).suffix.lower() in IMAGE_EXT
+
+
+def is_audio(path: str) -> bool:
+    return Path(path).suffix.lower() in AUDIO_EXT
 
 
 def thumb_path(rel: str) -> Path:
@@ -137,9 +142,11 @@ def items(db, username: str) -> list[dict]:
         files = g["files"]
         videos = [f for f in files if is_video(f)]
         images = [f for f in files if is_image(f)]
-        g["primary"] = (videos or images or files)[0]
-        g["type"] = "video" if videos else ("photos" if images else "other")
+        audio = [f for f in files if is_audio(f)]
+        g["primary"] = (videos or images or audio or files)[0]
+        g["type"] = "video" if videos else "photos" if images else "audio" if audio else "other"
         g["images"] = images
+        g["audio"] = audio[0] if audio and not videos else None
         g["ts"] = posted_time(g["key"], g["posted"], g["downloaded"])
         g["id"] = g["key"] if g["key"].isdigit() else None
         out.append(g)
@@ -166,7 +173,7 @@ def posted_time(key: str, posted: str | None, fallback: float) -> float:
 
 async def warm(db, username: str) -> None:
     """Make thumbnails for an account's new items in the background, so its page opens ready."""
-    todo = [g["primary"] for g in items(db, username) if g["type"] != "other"]
+    todo = [g["primary"] for g in items(db, username) if g["type"] in ("video", "photos")]
     have = known(db, todo)
     for p in todo:
         if p not in have:

@@ -3,6 +3,11 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.2 - 2026-12-11
+- Photo slideshows that older versions saved as just their sound now get their photos too, a few per check
+- Slideshows play their sound in the viewer while you look through the photos
+- Sound-only posts show a player instead of "No preview"
+
 ## 1.2.1 - 2026-12-10
 - The video viewer shows the post's caption, with #tags and @names you can click
 - Views, likes, comments and shares are kept from when each post was saved
