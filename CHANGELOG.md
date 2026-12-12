@@ -3,6 +3,11 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.7 - 2026-12-12
+- Sort the account list: latest upload, latest post, story or live, most posts, stories or lives, most space used, recently added, or by name
+- One click reverses the order, and your choice is remembered
+- The number you're sorting by is highlighted on each account
+
 ## 1.2.6 - 2026-12-12
 - New Appearance settings: use your own picture as a tiled (or full-screen) background, or a plain colour
 - Pick a colour scheme for the title bars and headings, from presets or any colour you like

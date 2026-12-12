@@ -20,6 +20,17 @@
 
 <h2>Accounts ({{ n_accounts }})</h2>
 <div class="section">
+{% if n_accounts > 1 %}
+<form method="post" action="/accounts/sort" class="sortbar">
+  <label for="sortby">Sort by</label>
+  <select id="sortby" name="sort" onchange="this.form.requestSubmit()">
+    {% for k, label, what, note in sorts %}<option value="{{ k }}" {{ 'selected' if k == sort }}>{{ label }}</option>{% endfor %}
+  </select>
+  <button name="rev" value="{{ '0' if sort_rev else '1' }}" class="sortdir" title="Reverse the order">
+    <span aria-hidden="true">{{ '&#9650;'|safe if sort_rev else '&#9660;'|safe }}</span> {{ sort_dir }}</button>
+  <span class="help">Live accounts stay on top, paused ones at the bottom.</span>
+</form>
+{% endif %}
 {% if pages > 1 %}
 <div class="pager">
   {% if page > 1 %}<a href="/?page={{ page - 1 }}">&laquo; Prev</a>{% endif %}
@@ -71,9 +82,14 @@
         {% endfor %}
       </td>
       <td class="small" style="white-space:nowrap">
-        {{ a.n_posts }} posts<br>{{ a.n_stories }} stories<br>{{ a.n_lives }} lives
-        <div class="size"><b>{{ a.bytes|size }}</b></div>
-        {% if a.latest %}<div class="grey" title="When their newest saved post or story went up on TikTok">newest {{ a.latest|ago }}</div>{% endif %}
+        <span class="{{ 'sorted' if sort == 'n_posts' }}">{{ a.n_posts }} posts</span><br>
+        <span class="{{ 'sorted' if sort == 'n_stories' }}">{{ a.n_stories }} stories</span><br>
+        <span class="{{ 'sorted' if sort == 'n_lives' }}">{{ a.n_lives }} lives</span>
+        <div class="size"><b class="{{ 'sorted' if sort == 'bytes' }}">{{ a.bytes|size }}</b></div>
+        {% if sort in ('posts_at', 'stories_at', 'lives_at') %}
+        <div class="grey sorted">{{ {'posts_at': 'newest post', 'stories_at': 'newest story', 'lives_at': 'last live'}[sort] }} {{ a[sort]|ago if a[sort] else 'none yet' }}</div>
+        {% elif sort == 'added_at' %}<div class="grey sorted">added {{ a.added_at|ago }}</div>
+        {% elif a.latest %}<div class="grey{{ ' sorted' if sort == 'latest' }}" title="When their newest saved post or story went up on TikTok">newest {{ a.latest|ago }}</div>{% endif %}
       </td>
       <td class="actions"><div class="btns">
         <form method="post" action="/accounts/{{ a.username }}/check"><button>Check now</button></form>

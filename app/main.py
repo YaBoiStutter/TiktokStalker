@@ -297,6 +297,24 @@ async def logout(request: Request):
     return back("/login")
 
 
+# How the account list can be ordered: (key, label, what it measures, direction note).
+SORTS = [
+    ("latest", "Latest upload", "newest post or story", "newest first"),
+    ("posts_at", "Latest post", "newest post", "newest first"),
+    ("stories_at", "Latest story", "newest story", "newest first"),
+    ("lives_at", "Latest live", "newest live", "newest first"),
+    ("n_posts", "Most posts", "posts", "most first"),
+    ("n_stories", "Most stories", "stories", "most first"),
+    ("n_lives", "Most lives", "lives", "most first"),
+    ("bytes", "Most space used", "space", "biggest first"),
+    ("added_at", "Recently added", "added", "newest first"),
+    ("username", "Name (A-Z)", "name", "A to Z"),
+]
+SORT_KEYS = {k for k, *_ in SORTS}
+_FLIP = {"newest first": "oldest first", "most first": "fewest first", "biggest first": "smallest first",
+         "A to Z": "Z to A"}
+
+
 def accounts_ctx(request: Request) -> dict:
     now = time.time()
     recs = [
@@ -308,15 +326,32 @@ def accounts_ctx(request: Request) -> dict:
         busy.setdefault(u, []).append(kind)
     # Recording / live accounts first, then newly added ones until their first checks finish,
     # paused ones last, otherwise whoever posted most recently.
-    latest = db.latest_uploads()
+    s = db.settings()
+    sort = s.get("acct_sort") if s.get("acct_sort") in SORT_KEYS else "latest"
+    rev = s.get("acct_sort_rev") == "1"
+    by_kind = db.latest_by_kind()
     accts = db.accounts()
     for a in accts:
-        a["latest"] = latest.get(a["username"], 0)
+        k = by_kind.get(a["username"], {})
+        a["posts_at"], a["stories_at"], a["lives_at"] = k.get("posts", 0), k.get("stories", 0), k.get("lives", 0)
+        a["latest"] = max(a["posts_at"], a["stories_at"])
         a["is_new"] = bool(a["enabled"] and ((a["do_posts"] and not a["last_posts"])
                                              or (a["do_stories"] and not a["last_stories"])))
-    accts.sort(key=lambda a: (
-        a["username"] not in worker.recordings, not a["is_live"], not a["is_new"], not a["enabled"],
-        -(a["added_at"] or 0) if a["is_new"] else -a["latest"], a["username"]))
+
+    def value(a):
+        v = a.get(sort) or 0
+        return (not v, v if rev else -v)  # biggest / newest first (or the reverse); "none" always last
+    # The chosen order, with "Reverse" flipping it. Live and recording accounts always stay on top and
+    # paused ones at the bottom; brand-new accounts only jump the queue in the default order.
+    accts.sort(key=lambda a: a["username"], reverse=rev and sort == "username")
+    if sort != "username":
+        accts.sort(key=value)
+    accts.sort(key=lambda a: (a["username"] not in worker.recordings, not a["is_live"],
+                              not (a["is_new"] and sort == "latest" and not rev), not a["enabled"]))
+    if sort == "latest" and not rev:  # among the new ones, the most recently added first
+        accts.sort(key=lambda a: -(a["added_at"] or 0) if a["is_new"] and a["enabled"] else 0)
+        accts.sort(key=lambda a: (a["username"] not in worker.recordings, not a["is_live"],
+                                  not a["is_new"], not a["enabled"]))
     try:
         per = max(5, int(float(db.settings().get("per_page") or 25)))
     except ValueError:
@@ -333,6 +368,8 @@ def accounts_ctx(request: Request) -> dict:
     except OSError:
         avatars = set()
     return {"accounts": accts, "recordings": recs, "busy": busy, "skipped": set(worker.skip_rooms),
+            "sort": sort, "sort_rev": rev, "sorts": SORTS,
+            "sort_dir": next(_FLIP[n] if rev else n for k, _, _, n in SORTS if k == sort),
             "avatars": avatars, "page": page_no, "pages": pages, "n_accounts": total,
             "first": (page_no - 1) * per + 1, "last": (page_no - 1) * per + len(accts)}
 
@@ -355,6 +392,16 @@ async def live_partial(request: Request):
 @route("/partials/status")
 async def status_partial(request: Request):
     return page(request, "_status.html")
+
+
+@route("/accounts/sort", "POST")
+async def sort_accounts(request: Request):
+    form = await request.form()
+    if form.get("sort") in SORT_KEYS:
+        db.set_setting("acct_sort", str(form.get("sort")))
+    if "rev" in form:
+        db.set_setting("acct_sort_rev", "1" if form.get("rev") == "1" else "0")
+    return back("/")
 
 
 @route("/accounts/add", "POST")

@@ -606,3 +606,13 @@ body.w-full .layout, body.w-full .box.main { max-width: none; }
 .apaccents input[type=color] { width: 40px; height: 24px; padding: 0 2px; margin-left: 6px; }
 .aplive { float: left; margin-top: 4px; }
 input[type=color] { vertical-align: middle; cursor: pointer; }
+
+/* ---- account list: sort bar ---- */
+.sortbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 0 0 8px; font-size: 11px; }
+.sortbar label { font-weight: bold; color: var(--accent); }
+.sortbar select { font-size: 11px; }
+.sortbar .sortdir { font-size: 11px; padding: 1px 7px; white-space: nowrap; }
+.sortbar .sortdir span { font-size: 8px; vertical-align: 1px; }
+.sortbar .help { margin: 0 0 0 auto; }
+.sorted { color: var(--accent); font-weight: bold; }
+@media (max-width: 640px) { .sortbar .help { display: none; } }

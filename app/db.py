@@ -232,23 +232,31 @@ class DB:
             c.execute("ROLLBACK")
             raise
 
-    def latest_uploads(self) -> dict[str, float]:
-        """Newest saved post or story per account, as a Unix time of when it was posted on TikTok.
-        TikTok IDs carry their creation time (in seconds) in the top 32 bits."""
-        out = {}
+    def latest_by_kind(self) -> dict[str, dict[str, float]]:
+        """Per account, when their newest saved post / story went up and when their newest live was."""
+        out: dict[str, dict[str, float]] = {}
         now = time.time()
-        for username, item, posted in self.conn.execute(
-            "SELECT username, MAX(CAST(item AS INTEGER)), MAX(posted) FROM files "
-            "WHERE kind IN ('posts', 'stories') AND item GLOB '[0-9]*' GROUP BY username"
+        for username, kind, maxid, maxitem, posted, mtime in self.conn.execute(
+            "SELECT username, kind, MAX(CASE WHEN item GLOB '[0-9]*' THEN CAST(item AS INTEGER) END), "
+            "MAX(item), MAX(posted), MAX(mtime) FROM files WHERE kind IN ('posts', 'stories', 'lives') "
+            "GROUP BY username, kind"
         ):
-            ts = (item or 0) >> 32
-            if not 1_400_000_000 < ts < now + 86400 and posted:  # not a TikTok-style ID: fall back to the day
+            ts = 0.0
+            if kind == "lives":  # named <user>_<YYYYMMDD>_<HHMMSS>: the newest name is the newest live
+                m = re.search(r"_(\d{8})_(\d{6})$", maxitem or "")
                 try:
-                    ts = time.mktime(time.strptime(posted, "%Y%m%d"))
+                    ts = time.mktime(time.strptime("".join(m.groups()), "%Y%m%d%H%M%S")) if m else mtime or 0
                 except ValueError:
-                    ts = 0
+                    ts = mtime or 0
+            else:
+                ts = (maxid or 0) >> 32
+                if not 1_400_000_000 < ts < now + 86400:
+                    try:
+                        ts = time.mktime(time.strptime(posted, "%Y%m%d")) if posted else 0
+                    except ValueError:
+                        ts = 0
             if ts:
-                out[username] = ts
+                out.setdefault(username, {})[kind] = float(ts)
         return out
 
     def query(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
