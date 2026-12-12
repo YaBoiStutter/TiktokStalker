@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import os
 import re
@@ -29,6 +30,9 @@ _inflight: dict[str, asyncio.Task] = {}
 _DUR = re.compile(r"Duration: (\d+):(\d+):(\d+(?:\.\d+)?)")
 _RES = re.compile(r"Stream #[^\n]*Video:[^\n]*?\b(\d{2,5})x(\d{2,5})\b")
 _NICE = ["nice", "-n", "10"] if shutil.which("nice") else []
+PROBE_V = 1  # bump to make every file be looked at again (when probe() learns something new)
+PROBE_COLS = ("container", "vcodec", "vprofile", "pix_fmt", "fps", "vbitrate", "hdr", "acodec", "aprofile",
+              "sample_rate", "channels", "abitrate", "bitrate")
 
 
 def is_video(path: str) -> bool:
@@ -62,7 +66,9 @@ async def ensure(db, rel: str) -> dict | None:
         return None
     row = db.conn.execute("SELECT * FROM media WHERE path = ?", (rel,)).fetchone()
     if row and row["mtime"] == mtime and thumb_path(rel).exists():
-        return dict(row)
+        if (row["probed"] or 0) >= PROBE_V:
+            return dict(row)
+        return await probe_only(db, rel)  # picture's fine, just missing the codec details
     task = _inflight.get(rel)
     if task is None:
         task = asyncio.create_task(_make(db, rel, src, mtime))
@@ -103,11 +109,120 @@ async def _make(db, rel: str, src: Path, mtime: float) -> dict | None:
     else:
         tmp.unlink(missing_ok=True)
         log.debug("no thumbnail for %s: %s", rel, err[-300:])
-    db.conn.execute(
-        "INSERT OR REPLACE INTO media (path, mtime, duration, width, height) VALUES (?, ?, ?, ?, ?)",
-        (rel, mtime, info["duration"], info["width"], info["height"]),
-    )
+    p = await probe(src)
+    for k, v in p.items():  # ffprobe's numbers are better; keep ffmpeg's where it found nothing
+        if v is not None or k not in info:
+            info[k] = v
+    if not is_video(rel):
+        info["duration"] = None
+    _save(db, rel, mtime, info)
     return info
+
+
+def _save(db, rel: str, mtime: float, info: dict) -> None:
+    cols = ("path", "mtime", "duration", "width", "height", *PROBE_COLS, "probed")
+    row = {**info, "path": rel, "mtime": mtime, "probed": PROBE_V}
+    db.conn.execute(f"INSERT OR REPLACE INTO media ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+                    tuple(row.get(c) for c in cols))
+
+
+async def probe_only(db, rel: str) -> dict | None:
+    """Codec details for one file without making a thumbnail (keeps any thumbnail it already has)."""
+    src = config.DOWNLOAD_DIR / rel
+    try:
+        mtime = src.stat().st_mtime
+    except OSError:
+        return None
+    row = db.conn.execute("SELECT * FROM media WHERE path = ?", (rel,)).fetchone()
+    if row and row["mtime"] == mtime and (row["probed"] or 0) >= PROBE_V:
+        return dict(row)
+    async with _sem:
+        info = await probe(src)
+    if not info:  # unreadable: remember that, so the sweep doesn't keep trying it
+        info = {k: row[k] for k in ("duration", "width", "height")} if row else {}
+    if not is_video(rel):
+        info["duration"] = None
+    _save(db, rel, mtime, info)
+    return {**info, "path": rel, "mtime": mtime}
+
+
+def _num(v, kind=int):
+    try:
+        return kind(v) if v not in (None, "", "N/A") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _rate(v) -> float | None:
+    """'30000/1001' -> 29.97"""
+    try:
+        a, _, b = str(v).partition("/")
+        f = float(a) / float(b or 1)
+        return round(f, 3) if 0 < f < 1000 else None
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+
+
+async def probe(src: Path) -> dict:
+    """Container, codecs, bitrates etc. from ffprobe (reads headers only, no decoding)."""
+    exe = shutil.which("ffprobe")
+    if not exe:
+        return {}
+    proc = await asyncio.create_subprocess_exec(
+        *_NICE, exe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(src),
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), 30)
+        data = json.loads(out or b"{}")
+    except (asyncio.TimeoutError, ValueError):
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+        return {}
+    fmt = data.get("format") or {}
+    streams = data.get("streams") or []
+    v = next((s for s in streams if s.get("codec_type") == "video"
+              and not (s.get("disposition") or {}).get("attached_pic")), None)
+    a = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    info = {"container": fmt.get("format_name"), "bitrate": _num(fmt.get("bit_rate")),
+            "duration": _num(fmt.get("duration"), float)}
+    if v:
+        w, h = _num(v.get("width")), _num(v.get("height"))
+        rot = next((_num(sd.get("rotation")) for sd in v.get("side_data_list") or [] if "rotation" in sd), None)
+        if rot and abs(rot) % 180 == 90:
+            w, h = h, w
+        info.update(vcodec=v.get("codec_name"), vprofile=v.get("profile"), pix_fmt=v.get("pix_fmt"),
+                    width=w, height=h, fps=_rate(v.get("avg_frame_rate")) or _rate(v.get("r_frame_rate")),
+                    vbitrate=_num(v.get("bit_rate")),
+                    hdr=int(v.get("color_transfer") in ("smpte2084", "arib-std-b67")))
+    if a:
+        info.update(acodec=a.get("codec_name"), aprofile=a.get("profile"),
+                    sample_rate=_num(a.get("sample_rate")), channels=_num(a.get("channels")),
+                    abitrate=_num(a.get("bit_rate")))
+    return info
+
+
+async def sweep(db) -> None:
+    """Fill in codec details for files saved before they were recorded: a few at a time, forever, at low
+    priority. New downloads get theirs with their thumbnail; this catches everything else."""
+    await asyncio.sleep(120)
+    exts = tuple(VIDEO_EXT | IMAGE_EXT | AUDIO_EXT)
+    while True:
+        todo = [r["path"] for r in db.conn.execute(
+            "SELECT f.path FROM files f LEFT JOIN media m ON m.path = f.path "
+            "WHERE f.kind IN ('posts', 'stories', 'lives') AND (m.path IS NULL OR COALESCE(m.probed, 0) < ? "
+            "OR m.mtime != f.mtime) LIMIT 200", (PROBE_V,)) if r["path"].lower().endswith(exts)]
+        if not todo:
+            await asyncio.sleep(900)
+            continue
+        for p in todo:
+            try:
+                await probe_only(db, p)
+            except Exception:
+                log.exception("couldn't read %s", p)
+            await asyncio.sleep(0.3)
 
 
 def known(db, paths: list[str]) -> dict[str, dict]:
@@ -191,3 +306,101 @@ def prune(db) -> None:
         drop(db, p)
     if gone:
         log.info("removed %d old thumbnail(s)", len(gone))
+
+
+# ------------------------------------------------------- plain-English names ----
+CODEC_NAMES = {
+    "h264": "H.264 (AVC)", "hevc": "H.265 (HEVC)", "vp9": "VP9", "av1": "AV1", "vp8": "VP8", "mpeg4": "MPEG-4",
+    "mjpeg": "JPEG", "png": "PNG", "webp": "WebP", "gif": "GIF", "bmp": "BMP",
+    "aac": "AAC", "mp3": "MP3", "opus": "Opus", "vorbis": "Vorbis", "flac": "FLAC", "ac3": "AC-3", "eac3": "E-AC-3",
+}
+TYPE_NAMES = {
+    ".mp4": "MP4 video", ".m4v": "MP4 video", ".mov": "QuickTime video", ".webm": "WebM video", ".mkv": "Matroska video",
+    ".ts": "MPEG-TS recording", ".jpg": "JPEG image", ".jpeg": "JPEG image", ".png": "PNG image", ".webp": "WebP image",
+    ".gif": "GIF image", ".heic": "HEIC image", ".mp3": "MP3 audio", ".m4a": "AAC audio (M4A)", ".aac": "AAC audio",
+    ".opus": "Opus audio", ".ogg": "Ogg audio", ".wav": "WAV audio",
+}
+CONTAINER_NAMES = {"mov,mp4,m4a,3gp,3g2,mj2": "MP4 / QuickTime", "mpegts": "MPEG transport stream",
+                   "matroska,webm": "Matroska / WebM", "image2": "Still image", "png_pipe": "Still image",
+                   "jpeg_pipe": "Still image", "webp_pipe": "Still image", "mp3": "MP3", "flv": "Flash video"}
+
+
+def codec_name(c: str | None) -> str:
+    return CODEC_NAMES.get(c or "", (c or "?").upper())
+
+
+def kbps(bps) -> str | None:
+    return f"{bps / 1000:,.0f} kb/s" if bps else None
+
+
+def res_label(w, h) -> str | None:
+    """1080x1920 -> '1080p' (by the short side, so portrait and landscape read the same)."""
+    if not w or not h:
+        return None
+    short = min(w, h)
+    return "4K" if short >= 2100 else f"{short}p"
+
+
+def aspect(w, h) -> str | None:
+    if not w or not h:
+        return None
+    for a, b in ((9, 16), (16, 9), (3, 4), (4, 3), (1, 1), (4, 5), (5, 4), (2, 3), (3, 2)):
+        if abs(w / h - a / b) < 0.02:
+            return f"{a}:{b}"
+    return f"{w / h:.2f}:1"
+
+
+def fps_label(f) -> str | None:
+    if not f:
+        return None
+    return f"{f:.0f} fps" if abs(f - round(f)) < 0.05 else f"{f:.2f} fps"
+
+
+def channels_label(n) -> str:
+    return {1: "mono", 2: "stereo", 6: "5.1"}.get(n or 0, f"{n} channels" if n else "")
+
+
+def describe(rel: str, nbytes: int, m: dict | None) -> list[tuple[str, list[tuple[str, str]]]]:
+    """Sections of (label, value) rows for the viewer's Properties window."""
+    m = m or {}
+    ext = Path(rel).suffix.lower()
+    size = f"{nbytes / 1e6:,.1f} MB" if nbytes >= 1e6 else f"{nbytes / 1e3:,.0f} KB"
+    rows = [("Name", Path(rel).name), ("Folder", str(Path(rel).parent)),
+            ("Type", TYPE_NAMES.get(ext, (ext[1:] or "?").upper() + " file")),
+            ("Size", f"{size} ({nbytes:,} bytes)")]
+    if m.get("container"):
+        rows.append(("Container", CONTAINER_NAMES.get(m["container"], m["container"])))
+    out = [("File", rows)]
+    w, h = m.get("width"), m.get("height")
+    if m.get("vcodec"):
+        pic = []
+        if is_video(rel) and m.get("duration"):
+            d = int(round(m["duration"]))
+            pic.append(("Length", f"{d // 3600}:{d // 60 % 60:02d}:{d % 60:02d}" if d >= 3600 else f"{d // 60}:{d % 60:02d}"))
+        if w and h:
+            pic.append(("Resolution", f"{w} × {h}  ({res_label(w, h)}, {aspect(w, h)})"))
+        if is_video(rel):
+            pic.append(("Frame rate", fps_label(m.get("fps")) or "?"))
+        codec = codec_name(m["vcodec"]) + (f" · {m['vprofile']}" if m.get("vprofile") else "")
+        pic.append(("Codec", codec))
+        if m.get("pix_fmt"):
+            pic.append(("Pixels", m["pix_fmt"] + (" · HDR" if m.get("hdr") else "")))
+        if is_video(rel) and kbps(m.get("vbitrate")):
+            pic.append(("Bitrate", kbps(m["vbitrate"])))
+        out.append(("Video" if is_video(rel) else "Image", pic))
+    if m.get("acodec"):
+        snd = [("Codec", codec_name(m["acodec"]) + (f" · {m['aprofile']}" if m.get("aprofile") else ""))]
+        bits = [f"{m['sample_rate'] / 1000:g} kHz" if m.get("sample_rate") else "", channels_label(m.get("channels"))]
+        if any(bits):
+            snd.append(("Format", " ".join(b for b in bits if b)))
+        if kbps(m.get("abitrate")):
+            snd.append(("Bitrate", kbps(m["abitrate"])))
+        if not m.get("vcodec") and m.get("duration"):
+            d = int(round(m["duration"]))
+            snd.insert(0, ("Length", f"{d // 60}:{d % 60:02d}"))
+        out.append(("Audio", snd))
+    elif m.get("vcodec") and is_video(rel):
+        out.append(("Audio", [("Codec", "none (silent)")]))
+    if is_video(rel) and kbps(m.get("bitrate")):
+        out[0][1].append(("Overall bitrate", kbps(m["bitrate"])))
+    return out

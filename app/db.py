@@ -83,7 +83,21 @@ CREATE TABLE IF NOT EXISTS media (
     mtime    REAL,
     duration REAL,
     width    INTEGER,
-    height   INTEGER
+    height   INTEGER,
+    container   TEXT,
+    vcodec      TEXT,
+    vprofile    TEXT,
+    pix_fmt     TEXT,
+    fps         REAL,
+    vbitrate    INTEGER,
+    hdr         INTEGER,
+    acodec      TEXT,
+    aprofile    TEXT,
+    sample_rate INTEGER,
+    channels    INTEGER,
+    abitrate    INTEGER,
+    bitrate     INTEGER,
+    probed      INTEGER
 );
 """
 

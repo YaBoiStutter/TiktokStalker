@@ -108,6 +108,7 @@
     <div class="lb-bar">
       <span id="lb-title"></span>
       <span class="lb-ctl">
+        <button type="button" id="lb-pbtn" class="lb-pbtn" aria-pressed="false" aria-controls="lb-props" title="File details (I)">Properties</button>
         <a id="lb-tt" target="_blank" rel="noopener noreferrer">TikTok&nbsp;&#8599;</a>
         <a id="lb-dl" download>Download</a>
         <button type="button" id="lb-x" aria-label="Close">&times;</button>
@@ -128,6 +129,17 @@
     </div>
     <div class="lb-foot" id="lb-foot"></div>
   </div>
+  <aside id="lb-props" class="lb-props" aria-labelledby="lbp-title" hidden>
+    <div class="lbp-bar">
+      <svg viewBox="0 0 8 8" width="12" height="12" aria-hidden="true" shape-rendering="crispEdges">
+        <rect x="1" y="0" width="5" height="8" fill="#fff"/><rect x="5" y="0" width="2" height="2" fill="#c8c8dc"/>
+        <rect x="2" y="2" width="3" height="1" fill="#2c2c5a"/><rect x="2" y="4" width="4" height="1" fill="#2c2c5a"/><rect x="2" y="6" width="3" height="1" fill="#2c2c5a"/>
+      </svg>
+      <span id="lbp-title">Properties</span>
+      <button type="button" id="lbp-x" aria-label="Close properties">&times;</button>
+    </div>
+    <div class="lbp-body" id="lbp-body" aria-live="polite"></div>
+  </aside>
 </div>
 {% endblock %}
 
@@ -222,6 +234,44 @@
   const title = document.getElementById("lb-title"), foot = document.getElementById("lb-foot");
   const dl = document.getElementById("lb-dl"), tt = document.getElementById("lb-tt");
   let cur = -1, photo = 0, opener = null;
+  // ---- Properties window beside the viewer (file, codec and post details) ----
+  const props = document.getElementById("lb-props"), pbody = document.getElementById("lbp-body");
+  const pbtn = document.getElementById("lb-pbtn"), propCache = {};
+  let propsOn;
+  try { propsOn = JSON.parse(localStorage.getItem("lb-props")); } catch (e) {}
+  if (typeof propsOn !== "boolean") propsOn = innerWidth >= 1000;
+  function setProps(on, save, load = true) {
+    propsOn = on; props.hidden = !on; lb.classList.toggle("props-on", on);
+    pbtn.setAttribute("aria-pressed", String(on)); pbtn.classList.toggle("on", on);
+    if (save) try { localStorage.setItem("lb-props", JSON.stringify(on)); } catch (e) {}
+    if (on && load && cur >= 0) loadProps();
+  }
+  function renderProps(j) {
+    pbody.textContent = "";
+    if (!j || !j.ok) { const p = document.createElement("p"); p.className = "lbp-msg"; p.textContent = "Couldn't read this file."; pbody.appendChild(p); return; }
+    j.sections.forEach(([name, rows]) => {
+      const fs = document.createElement("fieldset"), lg = document.createElement("legend");
+      lg.textContent = name; fs.appendChild(lg);
+      const dl = document.createElement("dl");
+      rows.forEach(([k, v]) => {
+        const dt = document.createElement("dt"), dd = document.createElement("dd");
+        dt.textContent = k; dd.textContent = v; if (k === "Name" || k === "Folder") dd.className = "mono";
+        dl.append(dt, dd);
+      });
+      fs.appendChild(dl); pbody.appendChild(fs);
+    });
+  }
+  function loadProps() {
+    if (!propsOn || cur < 0) return;
+    const it = ITEMS[cur], n = it.type === "photos" ? photo : 0, k = `${it.kind}|${it.key}|${n}`;
+    if (propCache[k]) return renderProps(propCache[k]);
+    pbody.innerHTML = '<p class="lbp-msg"><span class="spin" aria-hidden="true"></span> Reading the file&hellip;</p>';
+    fetch(`${BASE}/props?kind=${encodeURIComponent(it.kind)}&key=${encodeURIComponent(it.key)}&photo=${n}`, {credentials: "same-origin"})
+      .then(r => r.json()).catch(() => ({ok: false}))
+      .then(j => { if (j.ok) propCache[k] = j; const now = ITEMS[cur]; if (now === it && (it.type !== "photos" || photo === n)) renderProps(j); });
+  }
+  pbtn.addEventListener("click", () => setProps(!propsOn, true));
+  document.getElementById("lbp-x").addEventListener("click", () => setProps(false, true));
   const sndBar = document.getElementById("lb-audio"), snd = document.getElementById("lb-snd");
   function sound(it) {  // a slideshow's music keeps playing while you step through its photos
     if (!it.audio) { sndBar.hidden = true; snd.pause(); snd.removeAttribute("src"); snd.load(); return; }
@@ -332,6 +382,7 @@
     sound(it);
     title.textContent = it.title;
     showCap(it);
+    loadProps();
     dl.href = src;
     tt.hidden = !it.tiktok; if (it.tiktok) tt.href = it.tiktok;
     const pos = live().indexOf(cur) + 1;
@@ -344,6 +395,7 @@
   function open(i, from) {
     cur = i; photo = 0; opener = from || null;
     lb.hidden = false; document.body.classList.add("noscroll");
+    setProps(propsOn, false, false);
     show();
     document.getElementById("lb-x").focus({preventScroll: true});
   }
@@ -373,6 +425,7 @@
   document.addEventListener("keydown", e => {
     if (lb.hidden) return;
     if (e.key === "Escape") close();
+    else if ((e.key === "i" || e.key === "I") && !e.metaKey && !e.ctrlKey) setProps(!propsOn, true);
     else if (e.key === "ArrowLeft") step(-1);
     else if (e.key === "ArrowRight") step(1);
   });

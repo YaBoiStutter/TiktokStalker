@@ -233,6 +233,7 @@ class Worker:
         self._spawn(self._profile_loop())
         await self._cleanup_leftovers()  # before the first check, so no live download gets touched
         self._spawn(self._size_counter())
+        self._spawn(media.sweep(self.db))  # codec details for older files, slowly in the background
         log.info("worker started")
         while True:
             try:

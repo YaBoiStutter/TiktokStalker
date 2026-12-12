@@ -10,7 +10,7 @@ import os
 import time
 from datetime import date, datetime, timedelta
 
-from . import config
+from . import config, media
 
 # Validated categorical palette (colour-blind separation + 3:1 contrast on white): fixed order.
 KINDS = [("posts", "Posts", "#3b55c4"), ("stories", "Stories", "#18a58a"), ("lives", "Lives", "#d23f3f")]
@@ -272,6 +272,83 @@ def type_split(db) -> dict:
                                       "pct": f"{b / total * 100:.0f}%"} for _, lbl, c, b in parts], "empty": False}
 
 
+# ---------------------------------------------------------- file formats ----
+
+def _bars(counts: dict[str, list], total: int, top: int = 6, unit: str = "video") -> list[dict]:
+    """Ranked bar rows from {label: [count, bytes]}: the biggest `top`, then one 'Other' row."""
+    ranked = sorted(counts.items(), key=lambda kv: (-kv[1][0], kv[0]))
+    if len(ranked) > top + 1:
+        rest = ranked[top:]
+        ranked = ranked[:top] + [("Other", [sum(v[0] for _, v in rest), sum(v[1] for _, v in rest)])]
+    peak = max((v[0] for _, v in ranked), default=1) or 1
+    return [{"label": k, "n": v[0], "pct": f"{v[0] / total * 100:.0f}%" if total else "", "w": v[0] / peak * 100,
+             "size": size(v[1]), "tip": f"{k}: {_plural(v[0], unit)} ({v[0] / total * 100:.1f}%) \u00b7 {size(v[1])}"}
+            for k, v in ranked]
+
+
+def formats(db) -> dict:
+    """What the saved videos and photos are made of: codecs, resolutions, frame rates, file types."""
+    rows = db.query("""SELECT f.path, f.bytes, m.duration, m.width, m.height, m.vcodec, m.fps, m.acodec,
+                              m.channels, m.bitrate, m.hdr, m.probed
+                       FROM files f LEFT JOIN media m ON m.path = f.path
+                       WHERE f.kind IN ('posts', 'stories', 'lives')""")
+    types: dict[str, list] = {}
+    for r in rows:
+        ext = os.path.splitext(r["path"])[1].lower()
+        t = types.setdefault(media.TYPE_NAMES.get(ext, (ext[1:] or "?").upper() + " file"), [0, 0])
+        t[0] += 1
+        t[1] += r["bytes"] or 0
+    vids = [r for r in rows if media.is_video(r["path"])]
+    known = [r for r in vids if (r["probed"] or 0) >= media.PROBE_V and r["vcodec"]]
+    imgs = [r for r in rows if media.is_image(r["path"]) and (r["probed"] or 0) >= media.PROBE_V and r["vcodec"]]
+    by = {k: {} for k in ("codec", "res", "fps", "audio", "photo", "photo_res")}
+
+    def add(group, label, r):
+        v = by[group].setdefault(label or "?", [0, 0])
+        v[0] += 1
+        v[1] += r["bytes"] or 0
+    codec_tbl: dict[str, dict] = {}
+    for r in known:
+        c = media.codec_name(r["vcodec"])
+        add("codec", c, r)
+        add("res", media.res_label(r["width"], r["height"]), r)
+        add("fps", media.fps_label(r["fps"]), r)
+        add("audio", (media.codec_name(r["acodec"]) + (" " + media.channels_label(r["channels"]) if r["channels"] else ""))
+            if r["acodec"] else "No sound", r)
+        t = codec_tbl.setdefault(c, {"n": 0, "bytes": 0, "secs": 0.0, "rate": 0, "rated": 0, "hdr": 0})
+        t["n"] += 1
+        t["bytes"] += r["bytes"] or 0
+        t["secs"] += r["duration"] or 0
+        if r["bitrate"]:
+            t["rate"] += r["bitrate"]
+            t["rated"] += 1
+        t["hdr"] += r["hdr"] or 0
+    for r in imgs:
+        add("photo", media.codec_name(r["vcodec"]), r)
+        add("photo_res", f"{r['width']}\u00d7{r['height']}" if r["width"] else "?", r)
+    table = [{"codec": c, "n": f"{t['n']:,}", "size": size(t["bytes"]), "avg_size": size(t["bytes"] / t["n"]),
+              "length": hms_long(t["secs"]), "avg_len": hms_long(t["secs"] / t["n"]),
+              "rate": media.kbps(t["rate"] / t["rated"]) if t["rated"] else "-", "hdr": t["hdr"]}
+             for c, t in sorted(codec_tbl.items(), key=lambda kv: -kv[1]["n"])]
+    nv, ni = len(known), len(imgs)
+    return {
+        "empty": not rows, "videos": len(vids), "known": nv, "pending": len(vids) - nv,
+        "photos": ni,
+        "codec": _bars(by["codec"], nv), "res": _bars(by["res"], nv), "fps": _bars(by["fps"], nv),
+        "audio": _bars(by["audio"], nv), "photo": _bars(by["photo"], ni, unit="photo"),
+        "photo_res": _bars(by["photo_res"], ni, top=4, unit="photo"),
+        "types": _bars(types, len(rows), top=8, unit="file"), "files": len(rows),
+        "table": table, "any_hdr": any(t["hdr"] for t in table),
+    }
+
+
+def hms_long(secs: float) -> str:
+    secs = int(round(secs or 0))
+    if secs >= 3600:
+        return f"{secs // 3600}h {secs // 60 % 60:02d}m"
+    return f"{secs // 60}m {secs % 60:02d}s" if secs >= 60 else f"{secs}s"
+
+
 # ------------------------------------------------------------ raw tables ----
 
 def account_rows(db) -> list[dict]:
@@ -374,6 +451,7 @@ def build(db, worker) -> dict:
         "accounts_chart": account_chart(db),
         "monthly": monthly_posts_chart(db),
         "split": type_split(db),
+        "formats": formats(db),
         "account_rows": account_rows(db),
         "system": system_rows(db, worker),
     }

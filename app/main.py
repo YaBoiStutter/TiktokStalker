@@ -534,7 +534,7 @@ def prepare(username: str, kind: str, shown: list[dict]) -> list[dict]:
         cap = caps.get(g["id"]) if g["id"] else None
         g["caption"] = (cap or {}).get("caption") or ""
         play.append({
-            "id": g["id"], "cap": caption_json(cap),
+            "id": g["id"], "key": g["key"], "cap": caption_json(cap),
             # older posts saved before captions were kept: the viewer asks for it when opened
             "can_fetch": bool(kind == "posts" and g["id"] and not cap),
             "type": g["type"], "src": "/file/" + quote(g["primary"]),
@@ -673,6 +673,37 @@ async def user_caption(request: Request):
             return JSONResponse({"ok": False, "msg": "TikTok didn't send the caption. Try again later."}, status_code=502)
         row = db.captions(username, "posts", [item_id]).get(item_id)
     return JSONResponse({"ok": True, **(caption_json(row) or {})})
+
+
+@route("/u/{username}/props")
+async def user_props(request: Request):
+    """The viewer's Properties window: file, codec and post details for one item (or one photo of it)."""
+    username = normalize_username(request.path_params["username"])
+    q = request.query_params
+    kind, key = q.get("kind"), q.get("key")
+    it = next((g for g in user_items(username) if g["kind"] == kind and g["key"] == key), None) if username else None
+    if not it:
+        return JSONResponse({"ok": False}, status_code=404)
+    try:
+        n = max(0, int(q.get("photo", 0)))
+    except ValueError:
+        n = 0
+    rel = it["images"][min(n, len(it["images"]) - 1)] if it["type"] == "photos" else it["primary"]
+    m = await media.probe_only(db, rel)
+    sizes = {r["path"]: r["bytes"] for r in db.conn.execute(
+        f"SELECT path, bytes FROM files WHERE path IN ({','.join('?' * len(it['files']))})", it["files"])}
+    sections = media.describe(rel, sizes.get(rel, 0), m)
+    post = [("Posted", stamp(it["ts"])), ("Downloaded", stamp(it["downloaded"]))]
+    if it["id"]:
+        post.append(("Post ID", it["id"]))
+    if it["type"] == "photos":
+        post.append(("Photos", f"{len(it['images'])} ({stats.size(sum(sizes.get(p, 0) for p in it['images']))})"))
+    if it.get("audio"):
+        post.append(("Sound", f"{Path(it['audio']).name} ({stats.size(sizes.get(it['audio'], 0))})"))
+    if len(it["files"]) > 1:
+        post.append(("All files", f"{len(it['files'])} · {stats.size(it['bytes'])}"))
+    sections.append(("Post" if kind == "posts" else kind[:-1].title() if kind != "stories" else "Story", post))
+    return JSONResponse({"ok": True, "sections": sections})
 
 
 @route("/u/{username}/limit", "POST")

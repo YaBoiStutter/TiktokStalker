@@ -3,6 +3,12 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.4 - 2026-12-12
+- Properties window beside the viewer: file name, size, length, resolution, codecs, bitrates and more (press I)
+- Stats page shows what your files are made of: video codec, resolution, frame rate, sound and file types
+- Older files get their codec details filled in slowly in the background
+- Memory limit raised to 1 GB in the example compose files (Unraid: change mem_limit to 1g in yours)
+
 ## 1.2.3 - 2026-12-11
 - New Info tab on each account: their bio, link, followers, following and likes
 - Bios are checked once a day, and every change is kept in a bio history (display names too)

@@ -19,7 +19,7 @@ services:
       - /mnt/user/appdata/tiktokstalker:/config
       - /mnt/user/media/tiktok:/downloads             # <- where videos, stories and lives are saved
     stop_grace_period: 40s
-    mem_limit: 512m
+    mem_limit: 1g
     # Cap Docker's own copy of the logs (the app keeps its own ~2 MB log under /config/logs).
     logging:
       driver: json-file

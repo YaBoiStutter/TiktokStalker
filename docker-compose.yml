@@ -21,7 +21,7 @@ services:
       - ${DOWNLOADS_PATH:?set DOWNLOADS_PATH (where videos are saved)}:/downloads
     # Give live recordings time to close and convert on shutdown.
     stop_grace_period: 40s
-    mem_limit: 512m
+    mem_limit: 1g
     # Cap Docker's own copy of the logs (the app keeps its own ~2 MB log under /config/logs).
     logging:
       driver: json-file

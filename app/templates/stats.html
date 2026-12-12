@@ -95,6 +95,45 @@
   {% endif %}
 </div>
 
+{% macro bars(title, rows, note='') -%}
+<div class="fpanel">
+  <div class="fhead">{{ title }}{% if note %} <span class="grey">{{ note }}</span>{% endif %}</div>
+  {% if rows %}
+  <table class="fbars">
+    {% for b in rows %}<tr data-tip="{{ b.tip }}"><td class="fl">{{ b.label }}</td>
+      <td class="ft"><span class="fb" style="width:{{ '%.1f' % b.w }}%"></span></td>
+      <td class="n"><b>{{ '{:,}'.format(b.n) }}</b></td><td class="n grey">{{ b.pct }}</td></tr>{% endfor %}
+  </table>
+  {% else %}<p class="grey small">Nothing yet.</p>{% endif %}
+</div>
+{%- endmacro %}
+
+{% set f = formats %}
+<h2>File formats <span class="sub">what your saved videos and photos are made of</span></h2>
+<div class="section">
+  {% if f.empty %}<p class="grey">Nothing downloaded yet.</p>{% else %}
+  {% if f.pending %}<p class="help fnote"><span class="spin" aria-hidden="true"></span> Read {{ '{:,}'.format(f.known) }} of {{ '{:,}'.format(f.videos) }} videos so far &middot; the rest are being looked at slowly in the background. Refresh later for the full picture.</p>{% endif %}
+  <div class="fgrid">
+    {{ bars("Video codec", f.codec, '{:,}'.format(f.known) ~ ' videos') }}
+    {{ bars("Resolution", f.res) }}
+    {{ bars("Frame rate", f.fps) }}
+    {{ bars("Sound", f.audio) }}
+    {% if f.photos %}{{ bars("Photo format", f.photo, '{:,}'.format(f.photos) ~ ' photos') }}
+    {{ bars("Photo size", f.photo_res) }}{% endif %}
+    {{ bars("File types", f.types, '{:,}'.format(f.files) ~ ' files') }}
+  </div>
+  {% if f.table %}
+  <div class="scroll">
+  <table class="grid raw ftable">
+    <tr><th>Video codec</th><th>Videos</th><th>Total length</th><th>Avg length</th><th>Total size</th><th>Avg size</th><th>Avg bitrate</th>{% if f.any_hdr %}<th>HDR</th>{% endif %}</tr>
+    {% for t in f.table %}<tr><td><b>{{ t.codec }}</b></td><td class="n">{{ t.n }}</td><td class="n">{{ t.length }}</td><td class="n">{{ t.avg_len }}</td>
+      <td class="n">{{ t.size }}</td><td class="n">{{ t.avg_size }}</td><td class="n">{{ t.rate }}</td>{% if f.any_hdr %}<td class="n">{{ t.hdr }}</td>{% endif %}</tr>{% endfor %}
+  </table>
+  </div>
+  {% endif %}
+  {% endif %}
+</div>
+
 <h2>Accounts <span class="sub">raw numbers</span></h2>
 <div class="section scroll">
   <table class="grid raw">
