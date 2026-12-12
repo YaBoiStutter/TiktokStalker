@@ -32,9 +32,15 @@ HERE = Path(__file__).parent
 
 config.ensure_dirs()
 PASSWORD = config.ADMIN_PASSWORD
-if not PASSWORD:
+if PASSWORD.strip().lower() in ("", "change-me", "changeme", "password"):
+    # Never run with the example password from the README / compose files.
     PASSWORD = secrets.token_urlsafe(9)
-    logging.getLogger().warning("ADMIN_PASSWORD not set - generated one for this run: %s", PASSWORD)
+    logging.getLogger().warning("ADMIN_PASSWORD is not set (or is still the example) - using a random one for this "
+                                "run: %s  Set ADMIN_PASSWORD in your compose file.", PASSWORD)
+# Sessions remember which password they logged in with: change it and everyone is logged out.
+PW_MARK = hashlib.sha256((config.secret_key() + "\0" + PASSWORD).encode()).hexdigest()[:20]
+_failed: dict[str, list[float]] = {}  # ip -> recent failed login times
+MAX_FAILS, FAIL_WINDOW = 10, 15 * 60
 
 db = DB()
 worker = Worker(db)
@@ -195,17 +201,44 @@ def home(request: Request, msg: str | None = None) -> RedirectResponse:
     return back("/" + ("?" + urlencode(q) if q else ""))
 
 
+SECURITY_HEADERS = [
+    (b"x-frame-options", b"DENY"),                # can't be shown inside another site's page (clickjacking)
+    (b"x-content-type-options", b"nosniff"),      # files are only ever treated as what they say they are
+    (b"referrer-policy", b"same-origin"),         # links out don't tell other sites this app's address
+]
+
+
+def _same_origin(scope) -> bool:
+    """POSTs must come from this app's own pages (blocks other sites, or other apps on the same server,
+    from pressing buttons through a logged-in browser)."""
+    h = {k.decode().lower(): v.decode(errors="replace") for k, v in scope.get("headers", [])}
+    src = h.get("origin") or h.get("referer")
+    if not src or src == "null":
+        return "origin" not in h  # no header at all (some privacy setups strip it): allow; "null" origin: refuse
+    return urlparse(src).netloc.lower() == h.get("host", "").lower()
+
+
 class RequireLogin:
-    """Plain ASGI middleware: everything except the login page, static files and /healthz needs a session."""
+    """Plain ASGI middleware: everything except the login page, static files and /healthz needs a session.
+    Also adds security headers to every response and refuses cross-site POSTs."""
 
     def __init__(self, app):
         self.app = app
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http":
+            async def send_secure(msg, _send=send):
+                if msg["type"] == "http.response.start":
+                    msg["headers"] = [*msg.get("headers", []), *SECURITY_HEADERS]
+                await _send(msg)
+            send = send_secure
             path = scope["path"]
+            if scope["method"] not in ("GET", "HEAD") and not _same_origin(scope):
+                log.warning("refused a %s to %s from another site", scope["method"], path)
+                return await Response("Refused: that request came from another site.", status_code=403)(scope, receive, send)
+            sess = scope.get("session", {})
             if not (path.startswith("/static") or path in ("/login", "/healthz")
-                    or scope.get("session", {}).get("ok") is True):
+                    or (sess.get("ok") is True and sess.get("pw") == PW_MARK)):
                 if path.startswith("/partials"):
                     resp = JSONResponse({"error": "auth"}, status_code=401)
                 else:
@@ -238,13 +271,22 @@ async def login_form(request: Request):
 
 @route("/login", "POST")
 async def login(request: Request):
-    password = str((await request.form()).get("password", ""))
+    ip = request.client.host if request.client else "?"
+    now = time.time()
+    recent = _failed[ip] = [t for t in _failed.get(ip, []) if now - t < FAIL_WINDOW]
+    if len(recent) >= MAX_FAILS:  # too many wrong guesses: stop checking for a while
+        wait = int((recent[0] + FAIL_WINDOW - now) / 60) + 1
+        return page(request, "login.html", error=f"Too many wrong passwords. Try again in {wait} minute{'s' if wait != 1 else ''}.")
+    password = str((await request.form()).get("password", ""))[:1000]
     if hmac.compare_digest(password.encode(), PASSWORD.encode()):
-        request.session["ok"] = True
+        _failed.pop(ip, None)
+        request.session.clear()
+        request.session.update(ok=True, pw=PW_MARK)
         return back("/")
+    recent.append(now)
     await asyncio.sleep(1.5)  # slow down guessing
-    log.warning("failed login from %s", request.client.host if request.client else "?")
-    return page(request, "login.html", error="ACCESS DENIED")
+    log.warning("failed login from %s (%d in the last 15 min)", ip, len(recent))
+    return page(request, "login.html", error="Incorrect password.")
 
 
 @route("/logout", "POST")
@@ -749,9 +791,13 @@ async def user_info(request: Request):
     return JSONResponse(out)
 
 
+_SERVABLE = media.VIDEO_EXT | media.IMAGE_EXT | media.AUDIO_EXT
+
+
 def _saved_file(rel: str) -> Path | None:
-    """Only serve files the app itself indexed under the downloads folder."""
-    if not rel or not db.conn.execute("SELECT 1 FROM files WHERE path = ?", (rel,)).fetchone():
+    """Only serve media files the app itself indexed under the downloads folder."""
+    if not rel or Path(rel).suffix.lower() not in _SERVABLE \
+            or not db.conn.execute("SELECT 1 FROM files WHERE path = ?", (rel,)).fetchone():
         return None
     p = config.DOWNLOAD_DIR / rel
     return p if p.is_file() else None

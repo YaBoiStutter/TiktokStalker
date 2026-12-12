@@ -40,6 +40,7 @@ docker compose up -d --build
 - **Something not working?** Check the Logs tab first. It's usually TikTok changing something, and a yt-dlp update fixes it.
 - **Disk space:** downloads pause automatically when free space drops below 5 GB. You can change this in Settings.
 - **Moving to another server:** Settings → Backup downloads your account list or a full backup with restore instructions inside.
+- **Keep it on your home network.** The web UI is plain HTTP with one password, made for a LAN. Don't port-forward it to the internet. For access away from home, use a VPN such as Tailscale or WireGuard, or put it behind a reverse proxy with HTTPS. Always set your own `ADMIN_PASSWORD`: the app refuses the example `change-me` and makes up a random one instead, printed in the container log.
 
 It relies on TikTok's unofficial web endpoints, so expect the odd hiccup. Please only archive things you have a right to keep, and respect people's privacy.
 

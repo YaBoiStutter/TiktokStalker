@@ -3,6 +3,12 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.5 - 2026-12-12
+- The viewer's back and next buttons stay in one place, whatever shape the photo or video is
+- Properties sits at the far right, with the viewer kept in the middle
+- Safer login: the example password is refused, 10 wrong tries locks out for 15 minutes, and changing the password logs everyone out (you'll need to log in once after updating)
+- Other sites can't press buttons in the app through your browser or show it inside their pages
+
 ## 1.2.4 - 2026-12-12
 - Properties window beside the viewer: file name, size, length, resolution, codecs, bitrates and more (press I)
 - Stats page shows what your files are made of: video codec, resolution, frame rate, sound and file types

@@ -538,7 +538,24 @@ table.kv.pinfo td.k { width: 18%; }
 .lbp-body dd { margin: 0; overflow-wrap: anywhere; }
 .lbp-body dd.mono { font-family: Consolas, "Lucida Console", monospace; font-size: 10.5px; }
 .lbp-msg { color: #555; padding: 10px 2px; margin: 0; }
-.lb.props-on .lb-stage video, .lb.props-on .lb-stage img { max-width: min(calc(88vw - 290px), 720px); }
+/* wide screens: pinned to the right edge, so the viewer itself stays in the middle */
+@media (min-width: 901px) {
+  .lb-props { position: fixed; right: 12px; top: 50%; transform: translateY(-50%); z-index: 1; }
+  /* Back / next live at the screen edges, not the window's: the window changes shape with every photo or
+     video, the buttons never move, so you can keep clicking without chasing them. */
+  .lb-nav { position: fixed; top: 50%; transform: translateY(-50%); z-index: 3; width: 40px; height: 92px; padding: 0;
+            display: grid; place-items: center; font: bold 30px/1 Arial, sans-serif; color: #2c2c5a; opacity: .9;
+            background: #d4d0c8; border: 2px outset #fff; box-shadow: 3px 3px 0 rgba(0,0,0,.45); }
+  .lb-nav:hover { opacity: 1; background: #e0ddd6; }
+  .lb-nav:active { border-style: inset; box-shadow: 1px 1px 0 rgba(0,0,0,.45); }
+  .lb-nav:focus-visible { outline: 1px dotted #000; outline-offset: -6px; }
+  .lb-nav.prev { left: 16px; } .lb-nav.next { right: 16px; }
+  .lb.props-on .lb-nav.next { right: 298px; }   /* just inside the Properties window */
+  /* keep the centred viewer clear of the buttons (and of Properties, mirrored on the left) */
+  .lb-stage video, .lb-stage img { max-width: min(calc(100vw - 150px), 720px); }
+  .lb.props-on .lb-stage video, .lb.props-on .lb-stage img { max-width: min(calc(100vw - 700px), 720px); }
+  .lb-msg { padding: 24px; }
+}
 @media (max-width: 900px) {
   .lb { align-content: flex-start; }
   .lb-props { width: 100%; max-height: none; }
