@@ -3,6 +3,12 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.6 - 2026-12-12
+- New Appearance settings: use your own picture as a tiled (or full-screen) background, or a plain colour
+- Pick a colour scheme for the title bars and headings, from presets or any colour you like
+- Choose the page width, thumbnail size, and whether the title has its rainbow
+- Changes preview straight away, and Reset to default puts it all back
+
 ## 1.2.5 - 2026-12-12
 - The viewer's back and next buttons stay in one place, whatever shape the photo or video is
 - Properties sits at the far right, with the viewer kept in the middle

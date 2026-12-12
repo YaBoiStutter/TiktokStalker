@@ -75,6 +75,51 @@
 </form>
 <form id="updcheck" method="post" action="/updates/check" hidden></form>
 
+<h2 id="appearance">Appearance</h2>
+<form method="post" action="/appearance" enctype="multipart/form-data" id="apform" class="section">
+  <table class="kv">
+    <tr><td class="k">Background:</td>
+        <td><div class="aprow">
+              <label><input type="radio" name="ap_bg" value="default" {{ 'checked' if ap.ap_bg == 'default' }}> Default</label>
+              <label><input type="radio" name="ap_bg" value="color" {{ 'checked' if ap.ap_bg == 'color' }}> Plain colour</label>
+              <label><input type="radio" name="ap_bg" value="image" {{ 'checked' if ap.ap_bg == 'image' }} {{ 'disabled' if not ap.has_image }} id="ap_bg_image"> My own picture</label>
+            </div></td></tr>
+    <tr><td class="k"><label for="ap_file">Your picture:</label></td>
+        <td><div class="aprow">
+              <span class="apswatch" id="ap_preview" aria-hidden="true"{% if ap.has_image %} style="background-image:url(/appearance/background?v={{ ap.ap_bg_v }})"{% endif %}></span>
+              <input type="file" id="ap_file" name="ap_file" accept="image/png,image/jpeg,image/gif,image/webp">
+            </div>
+            <span class="help">{% if ap.has_image %}You've uploaded one. Choose another to replace it.{% else %}JPEG, PNG, GIF or WebP, up to 5 MB.{% endif %}
+              Small seamless patterns tile best - old websites used ones around 100&ndash;300 pixels.</span></td></tr>
+    <tr><td class="k"><label for="ap_bg_mode">Show it:</label></td>
+        <td><select id="ap_bg_mode" name="ap_bg_mode">{% for k, label in ap_modes %}<option value="{{ k }}" {{ 'selected' if ap.ap_bg_mode == k }}>{{ label }}</option>{% endfor %}</select></td></tr>
+    <tr><td class="k"><label for="ap_bg_color">Background colour:</label></td>
+        <td><input type="color" id="ap_bg_color" name="ap_bg_color" value="{{ ap.ap_bg_color }}">
+            <span class="help">Used with Plain colour, and behind your picture where it doesn't cover.</span></td></tr>
+    <tr><td class="k"><label for="ap_accent">Colour scheme:</label></td>
+        <td><div class="aprow apaccents">
+              {% for name, hexv in ap_accents %}<button type="button" class="apacc{{ ' on' if ap.ap_accent|lower == hexv }}" data-hex="{{ hexv }}" style="--c:{{ hexv }}" title="{{ name }}" aria-label="{{ name }}"></button>{% endfor %}
+              <input type="color" id="ap_accent" name="ap_accent" value="{{ ap.ap_accent }}" title="Pick any colour">
+            </div>
+            <span class="help">Title bars, headings and highlights. Holiday themes still take over on their day.</span></td></tr>
+    <tr><td class="k"><label for="ap_width">Page width:</label></td>
+        <td><select id="ap_width" name="ap_width">{% for k, label in ap_widths %}<option value="{{ k }}" {{ 'selected' if ap.ap_width == k }}>{{ label }}</option>{% endfor %}</select>
+            <span class="help">Wider pages fit more on big screens. The "Currently LIVE" box moves above the page when there's no room beside it.</span></td></tr>
+    <tr><td class="k"><label for="ap_cards">Thumbnails:</label></td>
+        <td><select id="ap_cards" name="ap_cards">{% for k, label in ap_cards %}<option value="{{ k }}" {{ 'selected' if ap.ap_cards == k }}>{{ label }}</option>{% endfor %}</select>
+            <span class="help">Size of the video grid on each account's page.</span></td></tr>
+    <tr><td class="k"><label for="ap_rainbow">Rainbow title:</label></td>
+        <td><input id="ap_rainbow" name="ap_rainbow" type="checkbox" value="1" {{ 'checked' if ap.ap_rainbow == '1' }}>
+            <span class="help">The colour-cycling "Stalker" at the top.</span></td></tr>
+  </table>
+  <div class="savebar">
+    <span class="help aplive">Changes show straight away - save to keep them.</span>
+    <button type="submit" form="apreset" class="danger" {{ 'disabled' if ap.is_default }} title="Back to the original look, and delete your uploaded picture">Reset to default</button>
+    <button class="primary">Save appearance</button>
+  </div>
+</form>
+<form id="apreset" method="post" action="/appearance/reset" hidden></form>
+
 <h2>Backup</h2>
 <div class="section">
   <table class="kv">
@@ -91,4 +136,54 @@
               (instructions are inside the zip). Videos aren't included, just the app's own data.</span></td></tr>
   </table>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  {% if msg %}if (location.hash === "#appearance") toast({{ msg|tojson }});  // the message box is off-screen up top{% endif %}
+  // Appearance: show each change straight away (saving makes it stick).
+  const f = document.getElementById("apform");
+  if (!f) return;
+  const root = document.documentElement.style, body = document.body.classList;
+  const ACC = {{ ap_accents|tojson }}.map(a => a[1]);
+  let picture = {% if ap.has_image %}"/appearance/background?v={{ ap.ap_bg_v }}"{% else %}null{% endif %};
+  const val = n => { const el = f.elements[n]; return el && (el.value !== undefined ? el.value : ""); };
+  function apply() {
+    const a = val("ap_accent");
+    root.setProperty("--accent", a);
+    root.setProperty("--accent-mid", `color-mix(in srgb, ${a} 76%, #fff)`);
+    root.setProperty("--accent-hi", `color-mix(in srgb, ${a} 48%, #fff)`);
+    root.setProperty("--accent-pale", `color-mix(in srgb, ${a} 26%, #fff)`);
+    const bg = (f.querySelector('input[name="ap_bg"]:checked') || {}).value, mode = val("ap_bg_mode");
+    root.setProperty("--bg-color", bg === "default" ? "#78778f" : val("ap_bg_color"));
+    root.setProperty("--bg-image", bg === "default" ? "url(/static/img/bg.jpg)" : bg === "image" && picture ? `url("${picture}")` : "none");
+    const pic = bg === "image";
+    root.setProperty("--bg-repeat", pic && mode !== "tile" ? "no-repeat" : "repeat");
+    root.setProperty("--bg-size", pic && mode === "fill" ? "cover" : "auto");
+    root.setProperty("--bg-pos", pic && mode !== "tile" ? "center" : "0 0");
+    root.setProperty("--bg-attach", pic && mode !== "tile" ? "fixed" : "scroll");
+    body.remove("w-wide", "w-full");
+    if (val("ap_width") !== "normal") body.add("w-" + val("ap_width"));
+    body.toggle("no-rainbow", !f.elements.ap_rainbow.checked);
+    f.querySelectorAll(".apacc").forEach(b => b.classList.toggle("on", b.dataset.hex === a.toLowerCase()));
+  }
+  f.addEventListener("input", apply);
+  f.addEventListener("change", apply);
+  f.querySelectorAll(".apacc").forEach(b => b.addEventListener("click", () => { f.elements.ap_accent.value = b.dataset.hex; apply(); }));
+  // A newly chosen picture: preview it and switch to "My own picture".
+  f.elements.ap_file.addEventListener("change", e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) { toast("That picture is over 5 MB."); e.target.value = ""; return; }
+    picture = URL.createObjectURL(file);
+    document.getElementById("ap_preview").style.backgroundImage = `url("${picture}")`;
+    const r = document.getElementById("ap_bg_image"); r.disabled = false; r.checked = true;
+    apply();
+  });
+  document.getElementById("apreset").addEventListener("submit", e => {
+    if (!confirm("Put the look back to the default and delete your uploaded picture?")) e.preventDefault();
+  });
+})();
+</script>
 {% endblock %}

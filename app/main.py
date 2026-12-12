@@ -22,7 +22,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
-from . import config, holidays, logbuf, media, stats, tiktok, updates
+from . import appearance, config, holidays, logbuf, media, stats, tiktok, updates
 from .db import DB
 from .tiktok import normalize_username
 from .worker import Worker, avatar_path, post_limit, scan_user
@@ -126,9 +126,11 @@ def page(request: Request, name: str, **ctx) -> HTMLResponse:
         disk = f"{du.free / 1e9:.0f}G free"
     except OSError:
         disk = "?"
+    s = db.settings()
     ctx.update(request=request, disk=disk, ytdlp=worker.ytdlp_version, now=time.time(),
                nav=name.split(".")[0],
-               holiday=holidays.today() if db.settings().get("holidays", "1") == "1" else None)
+               holiday=holidays.today() if s.get("holidays", "1") == "1" else None,
+               theme_css=appearance.css(s), theme_body=appearance.body_classes(s))
     if authed(request):
         for k, v in status_ctx().items():
             ctx.setdefault(k, v)
@@ -237,7 +239,7 @@ class RequireLogin:
                 log.warning("refused a %s to %s from another site", scope["method"], path)
                 return await Response("Refused: that request came from another site.", status_code=403)(scope, receive, send)
             sess = scope.get("session", {})
-            if not (path.startswith("/static") or path in ("/login", "/healthz")
+            if not (path.startswith("/static") or path in ("/login", "/healthz", "/appearance/background")
                     or (sess.get("ok") is True and sess.get("pw") == PW_MARK)):
                 if path.startswith("/partials"):
                     resp = JSONResponse({"error": "auth"}, status_code=401)
@@ -448,6 +450,8 @@ async def avatar(request: Request):
 async def settings_form(request: Request):
     cookies = config.COOKIES_PATH.read_text() if config.COOKIES_PATH.exists() else ""
     return page(request, "settings.html", s=db.settings(), has_cookies=bool(cookies.strip()),
+                ap=appearance.values(db.settings()), ap_accents=appearance.ACCENTS, ap_modes=appearance.BG_MODES,
+                ap_widths=appearance.WIDTHS, ap_cards=appearance.CARDS,
                 saved=request.query_params.get("saved"), msg=request.query_params.get("msg"),
                 update_checked=worker.updates.last_checked(),
                 update_latest=db.settings().get("update_latest"))
@@ -865,6 +869,47 @@ async def delete_item(request: Request):
            "lives": "Recording deleted."}[kind]
     return JSONResponse({"ok": True, "msg": msg, "counts": summary["counts"],
                          "tiles": [v for _, v in summary["tiles"]]})
+
+
+# ----------------------------------------------------------- appearance --
+@route("/appearance/background")
+async def appearance_background(request: Request):
+    """The uploaded background picture (public, so the login page can use it too)."""
+    mime = db.settings().get("ap_bg_type")
+    if not mime or not appearance.BG_PATH.exists():
+        return Response(status_code=404)
+    return FileResponse(appearance.BG_PATH, media_type=mime,
+                        headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+@route("/appearance", "POST")
+async def appearance_save(request: Request):
+    form = await request.form()
+    for k in ("ap_bg", "ap_bg_color", "ap_bg_mode", "ap_accent", "ap_width", "ap_cards"):
+        if k in form:
+            db.set_setting(k, str(form.get(k))[:20])
+    db.set_setting("ap_rainbow", "1" if form.get("ap_rainbow") else "0")
+    up = form.get("ap_file")
+    msg = "Appearance saved."
+    if up is not None and getattr(up, "filename", ""):
+        data = await up.read(appearance.MAX_BYTES + 1)
+        err = appearance.save_image(db, data)
+        if err:
+            msg = err
+        else:
+            db.set_setting("ap_bg", "image")  # picked a picture: use it
+            log.info("new background picture (%d KB)", len(data) // 1024)
+    if db.settings().get("ap_bg") == "image" and not appearance.values(db.settings())["has_image"]:
+        msg = "Choose a picture to use as the background first."
+        db.set_setting("ap_bg", "default")
+    return back("/settings?" + urlencode({"msg": msg}) + "#appearance")
+
+
+@route("/appearance/reset", "POST")
+async def appearance_reset(request: Request):
+    appearance.reset(db)
+    log.info("appearance reset to default")
+    return back("/settings?" + urlencode({"msg": "Appearance is back to the default."}) + "#appearance")
 
 
 # -------------------------------------------------------------- updates --
