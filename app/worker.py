@@ -116,6 +116,44 @@ def user_dir(username: str, kind: str) -> Path:
     return p
 
 
+class Renamed(Exception):
+    """The account changed its username; the move to the new name is under way, so drop this check."""
+
+
+def _move_folder(old: str, new: str) -> tuple[int, int]:
+    """Move downloads/<old> to downloads/<new>. If <new> already has files (the account was added again
+    under its new name) the two are merged: identical copies of the same file are kept once, and a
+    different file with the same name is kept as <name>_dup. Returns (files moved, duplicates dropped)."""
+    src, dst = config.DOWNLOAD_DIR / old, config.DOWNLOAD_DIR / new
+    if not src.is_dir():
+        return 0, 0
+    if not dst.exists():
+        os.rename(src, dst)
+        return -1, 0  # whole folder in one go
+    moved = dropped = 0
+    for root, _dirs, files in os.walk(src):
+        for name in files:
+            f = Path(root) / name
+            target = dst / f.relative_to(src)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists():
+                if target.stat().st_size == f.stat().st_size:
+                    f.unlink()
+                    dropped += 1
+                    continue
+                target = target.with_name(f"{target.stem}_dup{target.suffix}")
+                if target.exists():
+                    continue  # leave it where it is
+            os.rename(f, target)
+            moved += 1
+    for root, _dirs, _files in os.walk(src, topdown=False):
+        try:
+            os.rmdir(root)
+        except OSError:
+            pass  # not empty: something was left behind on purpose
+    return moved, dropped
+
+
 @dataclass
 class Recording:
     username: str
@@ -170,6 +208,9 @@ class Worker:
         self.profile_busy: set[str] = set()
         self.photo_retry: dict[str, float] = {}  # slideshow id -> last try at fetching its missing photos
         self.busy: set[tuple[str, str]] = set()
+        self.renaming: set[str] = set()  # old usernames being moved to their new name
+        self.rename_probe: dict[str, float] = {}  # username -> last "did they change their name?" lookup
+        self.had_room: set[str] = set()  # accounts the live API knows (so "not found" there is suspicious)
         self.tasks: set[asyncio.Task] = set()
         self.wake = asyncio.Event()
         self.limiter = Limiter(lambda: int(_f(self.db.settings(), "max_parallel", 1)))
@@ -344,7 +385,7 @@ class Worker:
     def _tick(self) -> None:
         now = time.time()
         for a in self.db.accounts():
-            if not a["enabled"]:
+            if not a["enabled"] or a["username"] in self.renaming:
                 continue
             u = a["username"]
             if a["do_lives"] and a["next_live"] <= now:
@@ -367,9 +408,14 @@ class Worker:
                 self.fails.pop(key, None)
             except asyncio.CancelledError:
                 raise
+            except Renamed:
+                self.fails.pop(key, None)
             except Exception as e:
                 n = self.fails[key] = self.fails.get(key, 0) + 1
-                fields = {"last_error": f"{kind}: {e}"[:300], "error_at": time.time()}
+                # Live checks run every half minute: one failed check is just a blip, so the account
+                # only shows an error once they fail twice in a row.
+                fields = {"last_error": f"{kind}: {e}"[:300], "error_at": time.time()} \
+                    if kind != "live" or n >= 2 else {}
                 if n >= 3:
                     # Keep failing (typo'd username, banned account, blocked IP)? Back off: double the
                     # wait each time, up to 6 hours. One success resets it.
@@ -393,19 +439,30 @@ class Worker:
         async with tiktok.new_session(s["proxy"]) as sess:
             try:
                 info = await tiktok.room_info(sess, username)
+                self.had_room.add(username)
             except tiktok.UserNotFound:
                 # The live API doesn't know accounts that have never gone live. That just means
                 # "not live" - but we still need their ids, so look them up from the profile page
-                # (once, then about daily to refresh the profile picture).
+                # (once, then about daily to refresh the profile picture). It says the same about an
+                # old username, though: for someone it knew before, look at the profile hourly to be sure.
                 a = self.db.account(username)
-                if a and a["user_id"] and not self._avatar_due(username):
+                suspicious = a and (username in self.had_room or a["n_lives"]) \
+                    and time.time() - self.rename_probe.get(username, 0) > 3600
+                if a and a["user_id"] and not self._avatar_due(username) and not suspicious:
                     return {"user_id": a["user_id"], "sec_uid": a["sec_uid"], "nickname": a["nickname"],
                             "room_id": None, "is_live": False}
-                info = await tiktok.user_detail(sess, username)
+                if suspicious:
+                    self.rename_probe[username] = time.time()
+                try:
+                    info = await tiktok.user_detail(sess, username)
+                except tiktok.UserNotFound:
+                    await self._probe_rename(sess, username)  # raises Renamed or a clear "not found"
+                    raise
             if info.get("avatar") and self._avatar_due(username):
                 await self._save_avatar(sess, username, info["avatar"])
         self.db.update_account(username, user_id=info["user_id"], sec_uid=info["sec_uid"],
                                nickname=info["nickname"])
+        self._merge_old_names(username, info["user_id"])
         return info
 
     def _avatar_due(self, username: str) -> bool:
@@ -454,11 +511,19 @@ class Worker:
         try:
             s = self.db.settings()
             async with tiktok.new_session(s["proxy"]) as sess:
-                info = await tiktok.user_detail(sess, username)
+                try:
+                    info = await tiktok.user_detail(sess, username)
+                except tiktok.UserNotFound:
+                    await self._probe_rename(sess, username)
+                    raise
                 if info.get("avatar") and self._avatar_due(username):
                     await self._save_avatar(sess, username, info["avatar"])
+        except Renamed:
+            return
         except Exception as e:
             log.debug("[%s] profile check failed: %s", username, e)
+            if isinstance(e, tiktok.UserNotFound) and self.db.account(username):
+                self.db.update_account(username, last_error=str(e)[:300], error_at=time.time())
             if self.db.account(username):  # try again in about an hour
                 self.db.update_account(username, profile_checked=time.time() - self.PROFILE_EVERY + 3600)
             return
@@ -471,12 +536,108 @@ class Worker:
             log.info("[%s] changed their bio", username)
         if info.get("nickname") is not None and self.db.record_profile(username, "name", info["nickname"], now):
             log.info("[%s] changed their name to %r", username, info["nickname"])
+        if self.db.profile_history(username, "username"):  # keeps "last seen" fresh once there's a history
+            self.db.record_profile(username, "username", username, now)
         self.db.update_account(
             username, profile_checked=now, bio=info["signature"], bio_link=info["bio_link"],
             followers=info["followers"], following=info["following"], hearts=info["hearts"],
             videos=info["videos"], nickname=info["nickname"],
             user_id=info["user_id"], sec_uid=info["sec_uid"],
         )
+        self._merge_old_names(username, info["user_id"])
+
+    # -- username changes ----------------------------------------------------
+    async def _probe_rename(self, sess, username: str) -> None:
+        """@username has vanished from TikTok. Look the account up by its permanent ID: if it's there
+        under a new name, start following that (raises Renamed). Otherwise raises UserNotFound."""
+        a = self.db.account(username)
+        if not a or not a["user_id"] or username in self.renaming:
+            if username in self.renaming:
+                raise Renamed(username)
+            return  # never looked up, so no ID: the caller's "not found" stands (probably a typo)
+        self.rename_probe[username] = time.time()
+        try:
+            info = await tiktok.user_by_id(sess, a["user_id"])
+        except tiktok.UserNotFound:
+            raise tiktok.UserNotFound("@%s isn't on TikTok any more - the account was deleted or banned, "
+                                      "or is hidden from logged-out visitors" % username) from None
+        new = info.get("username")
+        if not new or new == username:
+            raise tiktok.TikTokError("their profile didn't load (TikTok hiccup?) - trying again later")
+        log.info("[%s] changed their username to @%s - following them there", username, new)
+        self._queue_rename(username, new)
+        raise Renamed(new)
+
+    def _merge_old_names(self, username: str, user_id: str | None) -> None:
+        """@username works and has this ID. Any other account with the same ID is an old name of theirs
+        (e.g. they were added again under the new name): fold it into this one."""
+        if not user_id:
+            return
+        for old in self.db.same_person(username, user_id):
+            if old not in self.renaming:
+                log.info("[%s] is the same person as @%s (they changed their username) - merging them", old, username)
+                self._queue_rename(old, username)
+
+    def _queue_rename(self, old: str, new: str) -> None:
+        if old in self.renaming:
+            return
+        self.renaming.add(old)
+        self._spawn(self._rename(old, new))
+
+    async def _rename(self, old: str, new: str) -> None:
+        try:
+            # Let anything already running for the old name finish first (a live recording included),
+            # so nothing is writing into the folder while it moves.
+            while any(u == old for u, _ in self.busy) or old in self.recordings or old in self.profile_busy:
+                await asyncio.sleep(5)
+            before = self.db.account(old)
+            if not before:
+                return
+            rels = [r["path"] for r in self.db.query("SELECT path FROM files WHERE username = ?", (old,))]
+            moved, dropped = await asyncio.to_thread(_move_folder, old, new)
+            merged = self.db.move_account(old, new)
+            # Thumbnails are cached by file path: carry them across rather than making them again.
+            for rel in rels:
+                src = media.thumb_path(rel)
+                try:
+                    os.replace(src, media.thumb_path(new + rel[len(old):]))
+                except OSError:
+                    pass
+            # Profile picture
+            try:
+                if avatar_path(new).exists():
+                    avatar_path(old).unlink(missing_ok=True)
+                else:
+                    os.replace(avatar_path(old), avatar_path(new))
+            except OSError:
+                pass
+            # Username history on the Info tab: the old name (from when we started watching), then the new
+            now = time.time()
+            if not any(h["value"] == old for h in self.db.profile_history(new, "username")):
+                first = before["added_at"] or now
+                self.db.add_profile_row(new, "username", old, first,
+                                        max(first, before["profile_checked"] or before["last_posts"] or first))
+            self.db.record_profile(new, "username", new, now)
+            self.db.update_account(new, renamed_from=old, renamed_at=now, last_error=None, error_at=None,
+                                   profile_checked=0, next_live=0, next_posts=0, next_stories=0)
+            for d in (self.skip_rooms, self.live_fail, self.avatar_tried, self.live_meta, self.rename_probe):
+                d.pop(old, None)
+            self.had_room.discard(old)
+            for k in [k for k in self.fails if k[0] == old]:
+                self.fails.pop(k, None)
+            what = "merged into" if merged else "renamed to"
+            files = "folder moved" if moved < 0 else f"{moved} file(s) moved" + (f", {dropped} duplicate(s) dropped" if dropped else "")
+            log.info("[%s] %s @%s (%s)", old, what, new, files)
+            await self._measure(new)
+            self._spawn(self._check_profile(new))
+            self.poke()
+        except Exception:
+            log.exception("[%s] couldn't move to the new username @%s", old, new)
+            if self.db.account(old):
+                self.db.update_account(old, last_error=f"changed username to @{new}, but moving it failed - see the log",
+                                       error_at=time.time())
+        finally:
+            self.renaming.discard(old)
 
     # -- live --------------------------------------------------------------
     async def _check_live(self, username: str) -> None:

@@ -3,6 +3,14 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.8 - 2026-12-12
+- Follows accounts that change their username: the account, its download folder and everything saved move to the new name automatically
+- The accounts list shows "was @oldname" for two weeks, and the Info tab keeps a username history
+- Adding someone again under their new name merges the two instead of watching them twice; adding an old name tells you who it is now
+- Old links to an account's page still work after a rename
+- Accounts that have been deleted or banned now say so, instead of a vague "not found"
+- Fewer stray "room info HTTP 403" errors: a live check TikTok turns away is retried once, and an account only shows an error if two checks in a row fail
+
 ## 1.2.7 - 2026-12-12
 - Sort the account list: latest upload, latest post, story or live, most posts, stories or lives, most space used, recently added, or by name
 - One click reverses the order, and your choice is remembered

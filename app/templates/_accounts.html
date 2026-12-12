@@ -62,6 +62,7 @@
         {% if a.is_live %}<span class="live">LIVE</span>{% if a.username in skipped %} <span class="grey small">(stopped)</span>{% endif %}{% endif %}
         {% if not a.enabled %}<span class="grey small">(paused)</span>{% endif %}
         {% if a.nickname %}<div class="grey small">{{ a.nickname }}</div>{% endif %}
+        {% if a.renamed_from and a.renamed_at and now - a.renamed_at < 14 * 86400 %}<div class="renamed small" title="Changed their username {{ a.renamed_at|ago }} - followed automatically, and their folder moved with them">was @{{ a.renamed_from }}</div>{% endif %}
         {% if a.needs_login %}<div class="grey small" title="Private account: its posts and stories are fetched with your cookies">private · uses login</div>{% endif %}
         {% if a.last_error %}<div class="err" title="{{ a.last_error }}">Error: {{ a.last_error[:90] }} ({{ a.error_at|ago }})</div>{% endif %}
         </div>

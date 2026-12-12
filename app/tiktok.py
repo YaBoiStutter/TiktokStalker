@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import os
+import random
 import re
 import sys
 from http.cookiejar import MozillaCookieJar
@@ -72,10 +73,16 @@ def new_session(proxy: str = "", login: bool = False) -> AsyncSession:
 
 async def room_info(s: AsyncSession, username: str) -> dict:
     """One cheap call that gives user ids AND live status."""
-    r = await s.get(
-        "https://www.tiktok.com/api-live/user/room/",
-        params={"aid": "1988", "sourceType": "54", "uniqueId": username},
-    )
+    for attempt in range(2):
+        r = await s.get(
+            "https://www.tiktok.com/api-live/user/room/",
+            params={"aid": "1988", "sourceType": "54", "uniqueId": username},
+        )
+        # TikTok's bot protection now and then turns one of these away (403 / 429); a second go a
+        # moment later nearly always works, so only report it if that fails too.
+        if r.status_code not in (403, 429, 502, 503, 504) or attempt:
+            break
+        await asyncio.sleep(random.uniform(2, 5))
     if r.status_code != 200:
         raise TikTokError(f"room info HTTP {r.status_code}")
     try:
@@ -111,7 +118,23 @@ async def room_info(s: AsyncSession, username: str) -> dict:
 
 async def user_detail(s: AsyncSession, username: str) -> dict:
     """Look the user up from their profile page. Heavier than room_info, but works for everyone."""
-    r = await s.get(f"https://www.tiktok.com/@{username}")
+    return _profile(await s.get(f"https://www.tiktok.com/@{username}"))
+
+
+async def user_by_id(s: AsyncSession, user_id: str) -> dict:
+    """Look an account up by its permanent numeric ID, which survives username changes. TikTok's share
+    link for it redirects to their profile under whatever they're called now (or to /404 if the account
+    is gone). Raises UserNotFound when there's no such account."""
+    r = await s.get(f"https://www.tiktok.com/share/user/{user_id}", allow_redirects=True)
+    if "/404" in str(r.url):
+        raise UserNotFound("no account with this ID")
+    info = _profile(r)
+    if info["user_id"] != str(user_id):  # never trust a redirect to someone else
+        raise TikTokError("the ID lookup came back with a different account")
+    return info
+
+
+def _profile(r) -> dict:
     m = re.search(r'<script[^>]+id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>(.*?)</script>', r.text, re.S)
     if r.status_code != 200 or not m:
         raise TikTokError(f"profile page HTTP {r.status_code} (blocked / rate-limited?)")
@@ -136,6 +159,7 @@ async def user_detail(s: AsyncSession, username: str) -> dict:
         "hearts": n("heartCount", "heart"), "videos": n("videoCount"),
         "user_id": str(user["id"]),
         "sec_uid": user.get("secUid"),
+        "username": normalize_username(user.get("uniqueId") or ""),
         "nickname": user.get("nickname"),
         "avatar": user.get("avatarThumb") or user.get("avatarMedium"),
         "room_id": None,

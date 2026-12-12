@@ -616,3 +616,7 @@ input[type=color] { vertical-align: middle; cursor: pointer; }
 .sortbar .help { margin: 0 0 0 auto; }
 .sorted { color: var(--accent); font-weight: bold; }
 @media (max-width: 640px) { .sortbar .help { display: none; } }
+
+/* account renamed on TikTok (followed automatically) */
+.renamed { color: var(--accent); font-style: italic; }
+.renamed::before { content: "\21BB  "; font-style: normal; }

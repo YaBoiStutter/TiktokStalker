@@ -40,7 +40,9 @@ CREATE TABLE IF NOT EXISTS accounts (
     following     INTEGER,
     hearts        INTEGER,
     videos        INTEGER,
-    profile_checked REAL
+    profile_checked REAL,
+    renamed_from  TEXT,
+    renamed_at    REAL
 );
 CREATE TABLE IF NOT EXISTS profile_history (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -128,6 +130,7 @@ ACCOUNT_FIELDS = {
     "next_stories", "next_live", "is_live", "n_posts", "n_stories", "n_lives",
     "last_error", "error_at", "needs_login", "bytes", "post_limit",
     "bio", "bio_link", "followers", "following", "hearts", "videos", "profile_checked",
+    "renamed_from", "renamed_at",
 }
 
 
@@ -211,6 +214,72 @@ class DB:
             "SELECT * FROM profile_history WHERE username = ? AND field = ? ORDER BY first_seen DESC, id DESC",
             (username, field),
         )]
+
+    def add_profile_row(self, username: str, field: str, value: str, first: float, last: float) -> None:
+        self.conn.execute(
+            "INSERT INTO profile_history (username, field, value, first_seen, last_seen) VALUES (?, ?, ?, ?, ?)",
+            (username, field, value, first, last))
+
+    def tidy_history(self, username: str) -> None:
+        """Fold back-to-back entries with the same value into one (after two accounts were merged)."""
+        prev: dict[str, sqlite3.Row] = {}
+        for r in self.conn.execute(
+                "SELECT * FROM profile_history WHERE username = ? ORDER BY field, first_seen, id", (username,)).fetchall():
+            p = prev.get(r["field"])
+            if p is not None and p["value"] == r["value"]:
+                last = max(p["last_seen"], r["last_seen"])
+                self.conn.execute("UPDATE profile_history SET last_seen = ? WHERE id = ?", (last, p["id"]))
+                self.conn.execute("DELETE FROM profile_history WHERE id = ?", (r["id"],))
+                prev[r["field"]] = {**dict(p), "last_seen": last}
+            else:
+                prev[r["field"]] = r
+
+    def renamed_to(self, old: str) -> str | None:
+        """The account that used to be called @old, if we followed it through a username change."""
+        r = self.conn.execute(
+            "SELECT h.username FROM profile_history h JOIN accounts a ON a.username = h.username "
+            "WHERE h.field = 'username' AND h.value = ? AND h.username <> ? ORDER BY h.last_seen DESC LIMIT 1",
+            (old, old)).fetchone()
+        return r["username"] if r else None
+
+    def move_account(self, old: str, new: str) -> bool:
+        """Point everything stored under @old at @new (they changed their username). If @new is already
+        an account (added again under the new name) @old is merged into it, keeping @new's settings.
+        Returns True if it was a merge. File paths move from "old/..." to "new/..." to match the folder."""
+        c = self.conn
+        merge = c.execute("SELECT 1 FROM accounts WHERE username = ?", (new,)).fetchone() is not None
+        a, b = old + "/", new + "/"
+        c.execute("BEGIN")
+        try:
+            if merge:
+                c.execute("UPDATE accounts SET added_at = MIN(COALESCE(added_at, 9e99), "
+                          "COALESCE((SELECT added_at FROM accounts WHERE username = ?), 9e99)) WHERE username = ?",
+                          (old, new))
+                c.execute("DELETE FROM accounts WHERE username = ?", (old,))
+            else:
+                c.execute("UPDATE accounts SET username = ? WHERE username = ?", (new, old))
+            for t in ("seen", "captions"):
+                c.execute(f"UPDATE OR IGNORE {t} SET username = ? WHERE username = ?", (new, old))
+                c.execute(f"DELETE FROM {t} WHERE username = ?", (old,))
+            c.execute("UPDATE profile_history SET username = ? WHERE username = ?", (new, old))
+            c.execute("UPDATE OR IGNORE files SET username = ?, path = ? || substr(path, ?) WHERE username = ?",
+                      (new, b, len(a) + 1, old))
+            c.execute("DELETE FROM files WHERE username = ?", (old,))
+            c.execute("UPDATE OR IGNORE media SET path = ? || substr(path, ?) WHERE substr(path, 1, ?) = ?",
+                      (b, len(a) + 1, len(a), a))
+            c.execute("DELETE FROM media WHERE substr(path, 1, ?) = ?", (len(a), a))
+            c.execute("COMMIT")
+        except Exception:
+            c.execute("ROLLBACK")
+            raise
+        if merge:
+            self.tidy_history(new)
+        return merge
+
+    def same_person(self, username: str, user_id: str) -> list[str]:
+        """Other accounts with this TikTok ID: older names of the same person."""
+        return [r["username"] for r in self.conn.execute(
+            "SELECT username FROM accounts WHERE user_id = ? AND username <> ?", (user_id, username))]
 
     def delete_account(self, username: str) -> None:
         self.conn.execute("DELETE FROM accounts WHERE username = ?", (username,))

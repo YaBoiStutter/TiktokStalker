@@ -51,20 +51,21 @@
   <a href="?kind={{ k }}" class="{{ 'on' if k == kind }}" role="tab" aria-selected="{{ 'true' if k == kind else 'false' }}">{{ label }} <span class="n" data-count="{{ k }}">{{ counts[k] }}</span></a>
   {% endfor %}
   <a href="?kind=info" class="{{ 'on' if kind == 'info' }}" role="tab" aria-selected="{{ 'true' if kind == 'info' else 'false' }}"
-     {% if bio_new %}title="Their bio changed in the last week"{% endif %}>Info{% if bio_new %} <span class="new">NEW</span>{% endif %}</a>
+     {% if bio_new %}title="Their bio or username changed in the last week"{% endif %}>Info{% if bio_new %} <span class="new">NEW</span>{% endif %}</a>
 </div>
 <div class="section tabbed">
   {% if kind == 'info' %}
   {% set pchk = a.profile_checked if a else None %}
   <table class="kv pinfo">
     <tr><td class="k">Name:</td><td>{{ (a.nickname if a else '') or '-' }}</td></tr>
+    {% if handles|length > 1 %}<tr><td class="k">Username:</td><td>@{{ username }} <span class="grey">&middot; previously {% for h in handles[1:] %}@{{ h.value }}{{ ', ' if not loop.last }}{% endfor %}</span></td></tr>{% endif %}
     <tr><td class="k">Bio:</td><td class="biotext">{% if a and a.bio %}{{ a.bio }}{% elif pchk %}<span class="grey">(empty)</span>{% else %}<span class="grey">not checked yet</span>{% endif %}</td></tr>
     {% if a and a.bio_link %}<tr><td class="k">Link in bio:</td><td><a href="{{ a.bio_link if '://' in a.bio_link else 'https://' ~ a.bio_link }}" target="_blank" rel="noopener noreferrer nofollow">{{ a.bio_link }}&nbsp;&#8599;</a></td></tr>{% endif %}
     {% if pchk %}
     <tr><td class="k">Followers:</td><td><b>{{ a.followers|num }}</b> followers &middot; <b>{{ a.following|num }}</b> following &middot; <b>{{ a.hearts|num }}</b> likes &middot; <b>{{ a.videos|num }}</b> posts on TikTok</td></tr>
     {% endif %}
     <tr><td class="k">Checked:</td><td>{% if pchk %}{{ pchk|ago }}{% else %}not yet{% endif %}
-      <span class="help">Their profile is looked at once a day{% if a and a.enabled %} (and when you press Check now){% endif %}. A change to their bio or name is added to the history below.</span></td></tr>
+      <span class="help">Their profile is looked at once a day{% if a and a.enabled %} (and when you press Check now){% endif %}. A change to their bio or name is added to the history below. If they change their username, the app follows them to the new one.</span></td></tr>
   </table>
 
   <h3 class="ihead">Bio history{% if bios|length > 1 %} <span class="grey">&middot; {{ bios|length - 1 }} change{{ 's' if bios|length > 2 }}</span>{% endif %}</h3>
@@ -84,6 +85,13 @@
     {% endfor %}
   </ol>
   {% if bios|length == 1 %}<p class="grey small">Only one so far. When they change it, the new one appears on top and this one moves down.</p>{% endif %}
+  {% endif %}
+
+  {% if handles|length > 1 %}
+  <h3 class="ihead">Username history <span class="grey">&middot; {{ handles|length - 1 }} change{{ 's' if handles|length > 2 }}</span></h3>
+  <table class="namelog">
+    {% for h in handles %}<tr class="{{ 'cur' if h.current }}"><td class="nv">@{{ h.value }}</td><td class="grey">{{ h.when }} &middot; {{ h.span|safe }}</td></tr>{% endfor %}
+  </table>
   {% endif %}
 
   {% if names|length > 1 %}

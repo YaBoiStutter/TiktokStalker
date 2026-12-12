@@ -407,17 +407,21 @@ async def sort_accounts(request: Request):
 @route("/accounts/add", "POST")
 async def add_accounts(request: Request):
     usernames = str((await request.form()).get("usernames", ""))
-    added, bad = [], []
+    added, bad, known = [], [], []
     for raw in usernames.replace(",", "\n").split():
         u = normalize_username(raw)
         if u is None:
             bad.append(raw)
+        elif not db.account(u) and (now := db.renamed_to(u)):
+            known.append(f"@{u} is now @{now}, which you're already watching")  # an old name of theirs
         elif db.add_account(u):
             added.append(u)
     if added:
         log.info("added %s", ", ".join(added))
         worker.poke()
     msg = f"added {len(added)}" + (f"; ignored invalid: {' '.join(bad)[:80]}" if bad else "")
+    if known:
+        msg = "; ".join(known) if not added and not bad else msg + "; " + "; ".join(known)
     return home(request, msg)
 
 
@@ -692,10 +696,13 @@ async def user_page(request: Request):
     a = db.account(username) if username else None
     items = user_items(username) if username else []
     if not a and not items:
+        if username and (now := db.renamed_to(username)):  # an old link: they changed their username
+            return RedirectResponse(f"/u/{now}" + (f"?{request.url.query}" if request.url.query else ""), 303)
         return home(request, f"There's nothing saved for @{username}.")
     summary = user_summary(username, items)
     bios = profile_timeline(db.profile_history(username, "bio"))
     names = profile_timeline(db.profile_history(username, "name"))
+    handles = profile_timeline(db.profile_history(username, "username"))
     if request.query_params.get("kind") == "info":
         kind, shown, nxt, play = "info", [], None, []
     else:
@@ -710,8 +717,9 @@ async def user_page(request: Request):
     return page(request, "user.html", username=username, a=a, kind=kind, kinds=KINDS, items=shown,
                 offset=0, next_offset=nxt, play=play, has_avatar=has_avatar,
                 limit=post_limit(a, s) if a else None, default_limit=post_limit({}, s),
-                msg=request.query_params.get("msg"), bios=bios, names=names,
-                bio_new=len(bios) > 1 and time.time() - bios[0]["first_seen"] < 7 * 86400, **summary)
+                msg=request.query_params.get("msg"), bios=bios, names=names, handles=handles,
+                bio_new=any(len(h) > 1 and time.time() - h[0]["first_seen"] < 7 * 86400 for h in (bios, handles)),
+                **summary)
 
 
 @route("/u/{username}/items")
