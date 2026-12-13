@@ -477,6 +477,8 @@ async def delete(request: Request):
     db.delete_account(username)
     avatar_path(username).unlink(missing_ok=True)
     log.info("removed %s (files kept)", username)
+    if urlparse(request.headers.get("referer") or "").path.startswith("/u/"):  # its own page is gone now
+        return back("/?" + urlencode({"msg": f"removed {username} (files kept)"}))
     return home(request, f"removed {username} (files kept)")
 
 
@@ -706,8 +708,8 @@ async def user_page(request: Request):
     bios = profile_timeline(db.profile_history(username, "bio"))
     names = profile_timeline(db.profile_history(username, "name"))
     handles = profile_timeline(db.profile_history(username, "username"))
-    if request.query_params.get("kind") == "info":
-        kind, shown, nxt, play = "info", [], None, []
+    if request.query_params.get("kind") == "info" or (request.query_params.get("kind") == "settings" and a):
+        kind, shown, nxt, play = request.query_params["kind"], [], None, []
     else:
         kind = _user_kind(request, summary["counts"])
         shown, _, nxt = batch(request, [g for g in items if g["kind"] == kind])
@@ -823,7 +825,7 @@ async def user_quality(request: Request):
     db.update_account(username, live_quality=q if q in tiktok.LIVE_QUALITY_KEYS else None)
     now = dict(tiktok.LIVE_QUALITIES)[live_quality(db.account(username), db.settings())]
     later = " (from their next live - this one carries on as it is)" if username in worker.recordings else ""
-    return back(f"/u/{username}?" + urlencode({"msg": f"Saved. Lives are recorded at: {now.lower()}{later}."}))
+    return home(request, f"Saved. Lives are recorded at: {now.lower()}{later}.")
 
 
 @route("/u/{username}/limit", "POST")

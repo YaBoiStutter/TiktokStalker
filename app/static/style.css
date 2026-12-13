@@ -440,10 +440,6 @@ body.noscroll { overflow: hidden; }
 #totop { position: fixed; right: 18px; bottom: 18px; z-index: 9; opacity: 0; pointer-events: none; transform: translateY(8px);
          transition: opacity .2s, transform .2s; box-shadow: 2px 2px 0 rgba(0,0,0,.35); }
 #totop.show { opacity: 1; pointer-events: auto; transform: none; }
-.limitrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 10px; padding-top: 8px; border-top: 1px dotted #c8c8dc; }
-.limitrow label { font-weight: bold; }
-.limitrow input { width: 6em; }
-.limitrow .help { flex-basis: 100%; margin: 0; }
 .nowrap { white-space: nowrap; }
 .new { display: inline-block; background: #1e7b34; color: #fff; font: bold 9px Verdana, Tahoma, Arial, sans-serif;
        padding: 1px 4px; margin-left: 3px; vertical-align: 1px; letter-spacing: .5px; }
@@ -620,3 +616,9 @@ input[type=color] { vertical-align: middle; cursor: pointer; }
 /* account renamed on TikTok (followed automatically) */
 .renamed { color: var(--accent); font-style: italic; }
 .renamed::before { content: "\21BB  "; font-style: normal; }
+
+/* account page: Settings tab */
+form.inline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 0; }
+.usettings td { vertical-align: top; }
+.usettings .help { display: block; margin-top: 3px; }
+.usettings .aprow form label { font-weight: normal; }

@@ -3,6 +3,10 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.10 - 2026-12-13
+- Each account's page has a new Settings tab next to Info, with everything for that account in one place: pause or resume, what to download, video history, live recording quality, and removing the account
+- The Overview box is back to just the stats
+
 ## 1.2.9 - 2026-12-13
 - Choose the quality lives are recorded at in Settings: best available, 1080p, 720p, 480p or 360p - 720p is roughly half the size
 - Set a different quality for one account on its page
