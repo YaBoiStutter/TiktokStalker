@@ -42,7 +42,8 @@ CREATE TABLE IF NOT EXISTS accounts (
     videos        INTEGER,
     profile_checked REAL,
     renamed_from  TEXT,
-    renamed_at    REAL
+    renamed_at    REAL,
+    live_quality  TEXT
 );
 CREATE TABLE IF NOT EXISTS profile_history (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -130,7 +131,7 @@ ACCOUNT_FIELDS = {
     "next_stories", "next_live", "is_live", "n_posts", "n_stories", "n_lives",
     "last_error", "error_at", "needs_login", "bytes", "post_limit",
     "bio", "bio_link", "followers", "following", "hearts", "videos", "profile_checked",
-    "renamed_from", "renamed_at",
+    "renamed_from", "renamed_at", "live_quality",
 }
 
 

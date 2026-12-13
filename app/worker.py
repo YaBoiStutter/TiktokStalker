@@ -68,6 +68,12 @@ def post_limit(account: dict, settings: dict) -> int:
     return int(_f(settings, "initial_posts", 0))
 
 
+def live_quality(account: dict, settings: dict) -> str:
+    """Highest quality to record this account's lives at: its own choice, else the Settings one."""
+    q = account.get("live_quality") or settings.get("live_quality") or "source"
+    return q if q in tiktok.LIVE_QUALITY_KEYS else "source"
+
+
 def avatar_path(username: str) -> Path:
     return config.AVATAR_DIR / f"{username}.img"
 
@@ -808,6 +814,9 @@ class Worker:
         """
         url_tpl = f"https://www.tiktok.com/@{rec.username}/live"
         fmt = ["-f", "b[vcodec!=?none]"]  # never the audio-only stream
+        cap = live_quality(self.db.account(rec.username) or {}, self.db.settings())
+        if cap.isdigit():  # best at or below that (yt-dlp's "res" is the short side), else the nearest
+            fmt += ["-S", f"res:{cap}"]
         ffmpeg = shutil.which("ffmpeg")
         login = False
 
@@ -846,6 +855,7 @@ class Worker:
                 raise tiktok.TikTokError(f"could not get the stream URL: {err.removeprefix('ERROR: ')}"[:300])
             streams = [(out[-2], "")]
             headers = json.loads(out[-1] or "{}") or headers
+        streams = tiktok.cap_streams(streams, cap)
         rec.quality = streams[0][1] or None
 
         def ffmpeg_cmd(stream: str, cookie: str = "") -> list[str]:

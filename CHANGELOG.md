@@ -3,6 +3,12 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.9 - 2026-12-13
+- Choose the quality lives are recorded at in Settings: best available, 1080p, 720p, 480p or 360p - 720p is roughly half the size
+- Set a different quality for one account on its page
+- If a live isn't offered that low, the lowest available quality is recorded instead
+- The quality shown for a live is now accurate (some 720p lives were labelled "source")
+
 ## 1.2.8 - 2026-12-12
 - Follows accounts that change their username: the account, its download folder and everything saved move to the new name automatically
 - The accounts list shows "was @oldname" for two weeks, and the Info tab keeps a username history

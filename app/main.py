@@ -25,7 +25,7 @@ from starlette.templating import Jinja2Templates
 from . import appearance, config, holidays, logbuf, media, stats, tiktok, updates
 from .db import DB
 from .tiktok import normalize_username
-from .worker import Worker, avatar_path, post_limit, scan_user
+from .worker import Worker, avatar_path, live_quality, post_limit, scan_user
 
 log = logging.getLogger("web")
 HERE = Path(__file__).parent
@@ -501,6 +501,7 @@ async def avatar(request: Request):
 async def settings_form(request: Request):
     cookies = config.COOKIES_PATH.read_text() if config.COOKIES_PATH.exists() else ""
     return page(request, "settings.html", s=db.settings(), has_cookies=bool(cookies.strip()),
+                qualities=tiktok.LIVE_QUALITIES,
                 ap=appearance.values(db.settings()), ap_accents=appearance.ACCENTS, ap_modes=appearance.BG_MODES,
                 ap_widths=appearance.WIDTHS, ap_cards=appearance.CARDS,
                 saved=request.query_params.get("saved"), msg=request.query_params.get("msg"),
@@ -526,6 +527,8 @@ async def save_settings(request: Request):
     db.set_setting("holidays", "1" if form.get("holidays") else "0")
     db.set_setting("update_check", "1" if form.get("update_check") else "0")
     db.set_setting("proxy", str(form.get("proxy", "")).strip())
+    if form.get("live_quality") in tiktok.LIVE_QUALITY_KEYS:
+        db.set_setting("live_quality", str(form.get("live_quality")))
     if form.get("clear_cookies"):
         config.COOKIES_PATH.unlink(missing_ok=True)
     elif str(form.get("cookies", "")).strip():
@@ -717,6 +720,8 @@ async def user_page(request: Request):
     return page(request, "user.html", username=username, a=a, kind=kind, kinds=KINDS, items=shown,
                 offset=0, next_offset=nxt, play=play, has_avatar=has_avatar,
                 limit=post_limit(a, s) if a else None, default_limit=post_limit({}, s),
+                qualities=tiktok.LIVE_QUALITIES,
+                default_quality=dict(tiktok.LIVE_QUALITIES)[live_quality({}, s)],
                 msg=request.query_params.get("msg"), bios=bios, names=names, handles=handles,
                 bio_new=any(len(h) > 1 and time.time() - h[0]["first_seen"] < 7 * 86400 for h in (bios, handles)),
                 **summary)
@@ -805,6 +810,20 @@ async def user_props(request: Request):
         post.append(("All files", f"{len(it['files'])} · {stats.size(it['bytes'])}"))
     sections.append(("Post" if kind == "posts" else kind[:-1].title() if kind != "stories" else "Story", post))
     return JSONResponse({"ok": True, "sections": sections})
+
+
+@route("/u/{username}/quality", "POST")
+async def user_quality(request: Request):
+    """Per-account live recording quality (blank = the Settings default)."""
+    username = normalize_username(request.path_params["username"])
+    a = db.account(username) if username else None
+    if not a:
+        return home(request)
+    q = str((await request.form()).get("quality", ""))
+    db.update_account(username, live_quality=q if q in tiktok.LIVE_QUALITY_KEYS else None)
+    now = dict(tiktok.LIVE_QUALITIES)[live_quality(db.account(username), db.settings())]
+    later = " (from their next live - this one carries on as it is)" if username in worker.recordings else ""
+    return back(f"/u/{username}?" + urlencode({"msg": f"Saved. Lives are recorded at: {now.lower()}{later}."}))
 
 
 @route("/u/{username}/limit", "POST")

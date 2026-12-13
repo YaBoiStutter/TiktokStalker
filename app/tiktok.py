@@ -175,6 +175,37 @@ LIVE_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
            "Chrome/131.0.0.0 Safari/537.36")
 
 
+# The choices for "record lives at": the highest quality to take (TikTok offers a few; lower ones are
+# much smaller files). "source" = whatever the streamer sends, usually 1080p.
+LIVE_QUALITIES = [("source", "Best available"), ("1080", "1080p"), ("720", "720p"), ("480", "480p"),
+                  ("360", "360p")]
+LIVE_QUALITY_KEYS = {k for k, _ in LIVE_QUALITIES}
+
+
+def stream_height(label: str) -> int | None:
+    """'720p' -> 720, '720x1280' -> 720 (the short side, so portrait and landscape compare fairly)."""
+    if m := re.fullmatch(r"(\d{3,4})p", label or ""):
+        return int(m.group(1))
+    if m := re.fullmatch(r"(\d{3,4})x(\d{3,4})", label or ""):
+        return min(int(m.group(1)), int(m.group(2)))
+    return None
+
+
+def cap_streams(streams: list[tuple[str, str]], cap: str) -> list[tuple[str, str]]:
+    """Keep the streams at or below the chosen quality (best first). If TikTok doesn't offer anything
+    that low, the lowest it does offer; if it doesn't say what quality its streams are, all of them."""
+    if not (cap or "").isdigit():
+        return streams
+    known = [(s, h) for s in streams if (h := stream_height(s[1]))]
+    ok = [s for s, h in known if h <= int(cap)]
+    if ok:
+        return ok
+    if known:
+        low = min(h for _, h in known)
+        return [s for s, h in known if h == low]
+    return streams
+
+
 def cookie_header() -> str:
     """The TikTok cookies from cookies.txt as one Cookie header (for ffmpeg), or "" if there are none."""
     if not has_cookies():
@@ -216,7 +247,7 @@ async def live_stream_urls(s: AsyncSession, room_id: str) -> list[tuple[str, str
             sdk = json.loads(main.get("sdk_params") or "{}")
         except ValueError:
             sdk = {}
-        if sdk.get("VCodec") == "":
+        if sdk.get("VCodec") == "" or q == "ao":
             continue  # audio-only rendition
         label = str(sdk.get("resolution") or _QUALITY_NAME.get(q, q))
         for kind, pref in (("flv", 1), ("hls", 0)):
@@ -225,9 +256,18 @@ async def live_stream_urls(s: AsyncSession, room_id: str) -> list[tuple[str, str
     for q, url in (su.get("flv_pull_url") or {}).items():
         if str(url).startswith("http"):
             found.append((rank.get(q, -1), 1, url, _QUALITY_NAME.get(q, q)))
+    # The plain HLS / RTMP links are TikTok's default rendition, which isn't always the best one: name
+    # them by their real size where TikTok says it, so the quality setting can compare them.
+    w, h = su.get("stream_size_width"), su.get("stream_size_height")
+    default = su.get("default_resolution") or ""
+    if isinstance(w, int) and isinstance(h, int) and w > 0 and h > 0:
+        dlabel = f"{w}x{h}"
+    else:
+        dlabel = str((su.get("resolution_name") or {}).get(default) or "source")
+    drank = rank.get(default, rank["origin"] - 1)
     for key in ("hls_pull_url", "rtmp_pull_url"):
         if str(su.get(key) or "").startswith("http"):
-            found.append((rank["origin"] - 1, 0, su[key], "source"))
+            found.append((drank, 0, su[key], dlabel))
     if not found:
         raise TikTokError("live room info: no stream URLs")
     out, seen = [], set()

@@ -31,6 +31,10 @@
       <tr><td class="k"><label for="min_free_gb">Pause when free space is below:</label></td>
           <td><input class="num" id="min_free_gb" name="min_free_gb" type="number" min="0" step="1" value="{{ s.min_free_gb }}"> GB
               <span class="help">Stops new downloads and recordings so the disk can't fill up. 0 = off.</span></td></tr>
+      <tr><td class="k"><label for="live_quality">Record lives at:</label></td>
+          <td><select id="live_quality" name="live_quality">{% for k, label in qualities %}<option value="{{ k }}" {{ 'selected' if s.live_quality == k }}>{{ label }}{{ ' (usually 1080p)' if k == 'source' }}{{ ' - about half the size' if k == '720' }}</option>{% endfor %}</select>
+              <span class="help">The highest quality to take. Lower is much smaller: an hour of 1080p is often 1&ndash;2.5 GB, 720p roughly half that.
+                If a live isn't offered that low, the lowest available is used. You can set a different one for an account on its page.</span></td></tr>
       <tr><td class="k"><label for="remux_lives">Convert lives to MP4:</label></td>
           <td><input id="remux_lives" name="remux_lives" type="checkbox" value="1" {{ 'checked' if s.remux_lives == '1' }}>
               <span class="help">Converts each live recording to .mp4 when it finishes.</span></td></tr>

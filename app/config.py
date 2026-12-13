@@ -30,9 +30,10 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "remux_lives": "1",         # convert finished .ts recordings to .mp4
     "per_page": "25",           # accounts per page in the web UI
     "holidays": "1",            # holiday banners and colours (St George's Day, Christmas...)
-    "update_check": "1",
+    "update_check": "1",        # look on GitHub twice a day for a newer version
     "acct_sort": "latest",      # how the account list is ordered (see SORTS in main.py)
-    "acct_sort_rev": "0",        # look on GitHub twice a day for a newer version
+    "acct_sort_rev": "0",
+    "live_quality": "source",   # highest quality lives are recorded at: source, 1080, 720, 480 or 360
     "min_free_gb": "5",         # pause downloads/recordings below this much free space (0 = off)
     "proxy": "",                # optional http/socks proxy for everything
 }

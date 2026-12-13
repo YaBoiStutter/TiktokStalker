@@ -43,6 +43,15 @@
     <button>Save</button>
     <span class="help">{% if a.post_limit is none %}Using the default ({{ default_limit if default_limit else 'all posts' }}) from Settings.{% else %}Default is {{ default_limit if default_limit else 'all posts' }}; clear the box to use it.{% endif %} 0 = their whole history. Raising it fetches the extra posts straight away.</span>
   </form>
+  <form method="post" action="/u/{{ username }}/quality" class="limitrow">
+    <label for="quality">Record lives at:</label>
+    <select id="quality" name="quality">
+      <option value="" {{ 'selected' if not a.live_quality }}>Default ({{ default_quality }})</option>
+      {% for k, label in qualities %}<option value="{{ k }}" {{ 'selected' if a.live_quality == k }}>{{ label }}</option>{% endfor %}
+    </select>
+    <button>Save</button>
+    <span class="help">The highest quality to record their lives at. "Default" follows Settings.{% if not a.do_lives %} Lives are off for this account at the moment.{% endif %}</span>
+  </form>
   {% endif %}
 </div>
 
