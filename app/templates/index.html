@@ -9,6 +9,11 @@
 <div class="section">
   <form method="post" action="/accounts/add" class="addrow">
     <textarea name="usernames" id="addbox" rows="1" placeholder="usernames or links, one or many" title="Paste as many as you like, one per line or separated by spaces or commas. Enter adds them, Shift+Enter starts a new line." aria-label="Usernames to add" autocomplete="off" autocapitalize="none" spellcheck="false" required></textarea>
+    <span id="addcat"><select name="category" aria-label="Category to add them to" title="Category to add them to" onchange="pickCategory(this)">
+      <option value="">No category</option>
+      {% for c in cats %}<option {{ 'selected' if c == cat }}>{{ c }}</option>{% endfor %}
+      <option value="~new">New category&hellip;</option>
+    </select></span>
     <button class="primary">Add</button>
   </form>
 </div>
@@ -26,12 +31,27 @@ async function swap(id, url) {
 }
 setInterval(() => {
   if (document.hidden) return;
-  if (document.activeElement && document.activeElement.closest(".sortbar")) return;  // don't snatch an open menu
-  // stay on the page being viewed
-  const page = new URLSearchParams(location.search).get("page") || "1";
-  swap("accounts", "/partials/accounts?page=" + encodeURIComponent(page)).catch(() => {});
+  if (document.activeElement && document.activeElement.closest(".sortbar, .catpick")) return;  // don't snatch an open menu
+  // stay on the page and category being viewed
+  const here = new URLSearchParams(location.search), q = new URLSearchParams({page: here.get("page") || "1"});
+  if (here.get("cat")) q.set("cat", here.get("cat"));
+  swap("accounts", "/partials/accounts?" + q).catch(() => {});
   swap("status", "/partials/status").catch(() => {});
 }, 10000);
+
+// Category menus: "New category..." asks for its name. In the list, choosing saves straight away.
+function pickCategory(sel, save) {
+  if (sel.value === "~new") {
+    const name = (prompt("Name for the new category:") || "").replace(/\s+/g, " ").replace(/^[~ ]+/, "").trim().slice(0, 24);
+    if (!name) {  // cancelled: back to what it was
+      sel.selectedIndex = Math.max(0, [...sel.options].findIndex((o) => o.defaultSelected));
+      return;
+    }
+    const opt = new Option(name, name, true, true);
+    sel.add(opt, sel.options.length - 1);
+  }
+  if (save) sel.form.requestSubmit();
+}
 
 // The add box: one line until a list is pasted in, then it grows to fit (and scrolls past 12 or so).
 const addBox = document.getElementById("addbox");
@@ -52,6 +72,12 @@ content.addEventListener("submit", async (e) => {
   const f = e.target;
   if (e.defaultPrevented || f.method.toLowerCase() !== "post") return;
   e.preventDefault();
+  if (f.dataset.confirm && !confirm(f.dataset.confirm)) return;
+  if (f.dataset.ask) {
+    const name = prompt(f.dataset.ask, f.elements.new.value);
+    if (!name || !name.trim()) return;
+    f.elements.new.value = name;
+  }
   if (f.dataset.busy) return;
   f.dataset.busy = "1";
   try {
@@ -59,14 +85,19 @@ content.addEventListener("submit", async (e) => {
     if (r.redirected && new URL(r.url).pathname === "/login") { location.href = "/login"; return; }
     if (!r.ok) throw new Error(r.status);
     const doc = new DOMParser().parseFromString(await r.text(), "text/html");
-    for (const id of ["accounts", "status"]) {
+    const at = new URL(r.url);
+    if (at.pathname === "/") {  // the page or category may have changed (sorted, renamed...)
+      at.searchParams.delete("msg");
+      history.replaceState(null, "", at);
+    }
+    if (f.classList.contains("addrow")) { f.reset(); fitAdd(); }
+    for (const id of ["accounts", "status", "addcat"]) {
       const fresh = doc.getElementById(id);
       if (fresh) document.getElementById(id).innerHTML = fresh.innerHTML;
     }
     newBox.show(doc.getElementById("newbox").innerHTML);  // "Just added", on the left
     const m = doc.querySelector(".content > .msg");
     if (m) toast(m.textContent);
-    if (f.classList.contains("addrow")) { f.reset(); fitAdd(); }
   } catch (err) {
     location.reload();  // something went wrong: fall back to a fresh page
   } finally {

@@ -18,8 +18,17 @@
 </div>
 {% endif %}
 
-<h2>Accounts ({{ n_accounts }})</h2>
+<h2>Accounts{% if cat %}: {{ cat_label }} ({{ n_accounts }} of {{ n_all }}){% else %} ({{ n_accounts }}){% endif %}</h2>
 <div class="section">
+{% if filters %}
+<div class="catbar">
+  {% for k, label, n in filters %}<a href="/{{ '?' ~ ({'cat': k}|urlencode) if k }}" class="{{ 'on' if k == cat }}"{% if k == cat %} aria-current="true"{% endif %}>{{ label }} <span class="n">{{ n }}</span></a>{% endfor %}
+  {% if in_category %}<span class="catedit">
+    <form method="post" action="/categories/rename" data-ask="New name for {{ cat }}:"><input type="hidden" name="old" value="{{ cat }}"><input type="hidden" name="new" value="{{ cat }}"><button>Rename</button></form>
+    <form method="post" action="/categories/remove" data-confirm="Remove the category {{ cat }}? The accounts in it are still watched, and nothing is deleted."><input type="hidden" name="old" value="{{ cat }}"><button class="danger">Remove category</button></form>
+  </span>{% endif %}
+</div>
+{% endif %}
 {% if n_accounts > 1 %}
 <form method="post" action="/accounts/sort" class="sortbar">
   <label for="sortby">Sort by</label>
@@ -28,18 +37,18 @@
   </select>
   <button name="rev" value="{{ '0' if sort_rev else '1' }}" class="sortdir" title="Reverse the order">
     <span aria-hidden="true">{{ '&#9650;'|safe if sort_rev else '&#9660;'|safe }}</span> {{ sort_dir }}</button>
-  <span class="help">Live accounts stay on top, paused ones at the bottom.</span>
+  <span class="help">Pinned accounts come first, then live ones. Paused ones go last.</span>
 </form>
 {% endif %}
 {% if pages > 1 %}
 <div class="pager">
-  {% if page > 1 %}<a href="/?page={{ page - 1 }}">&laquo; Prev</a>{% endif %}
+  {% if page > 1 %}<a href="/?{{ cat_q }}page={{ page - 1 }}">&laquo; Prev</a>{% endif %}
   {% for p in range(1, pages + 1) %}
     {% if p == page %}<b>{{ p }}</b>
-    {% elif p == 1 or p == pages or (p - page)|abs <= 2 %}<a href="/?page={{ p }}">{{ p }}</a>
+    {% elif p == 1 or p == pages or (p - page)|abs <= 2 %}<a href="/?{{ cat_q }}page={{ p }}">{{ p }}</a>
     {% elif (p - page)|abs == 3 %}<span class="gap">&hellip;</span>{% endif %}
   {% endfor %}
-  {% if page < pages %}<a href="/?page={{ page + 1 }}">Next &raquo;</a>{% endif %}
+  {% if page < pages %}<a href="/?{{ cat_q }}page={{ page + 1 }}">Next &raquo;</a>{% endif %}
   <span class="count">{{ first }}&ndash;{{ last }} of {{ n_accounts }}</span>
 </div>
 {% endif %}
@@ -51,12 +60,13 @@
     <tbody>
     {% for a in accounts %}
     {% set b = busy.get(a.username, []) %}
-    <tr class="{{ '' if a.enabled else 'off' }}">
+    <tr class="{{ '' if a.enabled else 'off' }}{{ ' pinned' if a.pinned }}">
       <td class="who"><div class="acct">
         <a class="avlink" href="https://www.tiktok.com/@{{ a.username }}" target="_blank" rel="noopener noreferrer" title="Open @{{ a.username }} on TikTok">
         {% if a.username in avatars %}<img class="avatar" src="/avatar/{{ a.username }}" alt="" width="36" height="36" loading="lazy">
         {% else %}<span class="avatar blank">{{ a.username[0]|upper }}</span>{% endif %}</a>
         <div>
+        <form method="post" action="/accounts/{{ a.username }}/toggle/pinned" class="pinf"><button class="pin{{ ' on' if a.pinned }}" aria-pressed="{{ 'true' if a.pinned else 'false' }}" aria-label="Pin @{{ a.username }}" title="{{ 'Pinned to the top - click to unpin' if a.pinned else 'Pin to the top of the list' }}">{{ '&#9733;'|safe if a.pinned else '&#9734;'|safe }}</button></form>
         <a href="/u/{{ a.username }}" title="Saved videos, stories and lives for @{{ a.username }}"><b>@{{ a.username }}</b></a>
         {% if a.is_new and not a.is_live %}<span class="new" title="Just added - stays at the top until its first checks finish">NEW</span>{% endif %}
         {% if a.is_live %}<span class="live">LIVE</span>{% if a.username in skipped %} <span class="grey small">(stopped)</span>{% endif %}{% endif %}
@@ -64,6 +74,12 @@
         {% if a.nickname %}<div class="grey small">{{ a.nickname }}</div>{% endif %}
         {% if a.renamed_from and a.renamed_at and now - a.renamed_at < 14 * 86400 %}<div class="renamed small" title="Changed their username {{ a.renamed_at|ago }} - followed automatically, and their folder moved with them">was @{{ a.renamed_from }}</div>{% endif %}
         {% if a.needs_login %}<div class="grey small" title="Private account: its posts and stories are fetched with your cookies">private · uses login</div>{% endif %}
+        <form method="post" action="/accounts/{{ a.username }}/category" class="catpick">
+          <select name="category" class="{{ '' if a.category else 'none' }}" aria-label="Category for @{{ a.username }}" title="Category" onchange="pickCategory(this, true)">
+            <option value="">No category</option>
+            {% for c in cats %}<option {{ 'selected' if c == a.category }}>{{ c }}</option>{% endfor %}
+            <option value="~new">New category&hellip;</option>
+          </select></form>
         {% if a.last_error %}<div class="err" title="{{ a.last_error }}">Error: {{ a.last_error[:90] }} ({{ a.error_at|ago }})</div>{% endif %}
         </div>
       </div></td>
@@ -105,13 +121,13 @@
 {% endif %}
 {% if pages > 1 %}
 <div class="pager">
-  {% if page > 1 %}<a href="/?page={{ page - 1 }}">&laquo; Prev</a>{% endif %}
+  {% if page > 1 %}<a href="/?{{ cat_q }}page={{ page - 1 }}">&laquo; Prev</a>{% endif %}
   {% for p in range(1, pages + 1) %}
     {% if p == page %}<b>{{ p }}</b>
-    {% elif p == 1 or p == pages or (p - page)|abs <= 2 %}<a href="/?page={{ p }}">{{ p }}</a>
+    {% elif p == 1 or p == pages or (p - page)|abs <= 2 %}<a href="/?{{ cat_q }}page={{ p }}">{{ p }}</a>
     {% elif (p - page)|abs == 3 %}<span class="gap">&hellip;</span>{% endif %}
   {% endfor %}
-  {% if page < pages %}<a href="/?page={{ page + 1 }}">Next &raquo;</a>{% endif %}
+  {% if page < pages %}<a href="/?{{ cat_q }}page={{ page + 1 }}">Next &raquo;</a>{% endif %}
   <span class="count">{{ first }}&ndash;{{ last }} of {{ n_accounts }}</span>
 </div>
 {% endif %}

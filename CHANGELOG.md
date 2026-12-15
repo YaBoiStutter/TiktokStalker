@@ -3,6 +3,11 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.13 - 2026-12-15
+- Pin accounts: click the star next to a name to keep it at the top of the list
+- Categories: put accounts in groups of your own and filter the list by them
+- Choose a category when adding accounts, so a whole pasted list can go straight into one
+
 ## 1.2.12 - 2026-12-15
 - Accounts you've just added show in a "Just added" box on the left for two minutes, with how they're getting on, then it disappears
 

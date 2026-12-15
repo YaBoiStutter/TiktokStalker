@@ -11,7 +11,8 @@
     {% else %}<span class="avatar lg blank">{{ username[0]|upper }}</span>{% endif %}
   </a>
   <div class="uname">
-    <div class="uh"><b>@{{ username }}</b>
+    <div class="uh">{% if a %}<form method="post" action="/accounts/{{ username }}/toggle/pinned" class="pinf"><button class="pin{{ ' on' if a.pinned }}" aria-pressed="{{ 'true' if a.pinned else 'false' }}" aria-label="Pin @{{ username }}" title="{{ 'Pinned to the top of the account list - click to unpin' if a.pinned else 'Pin to the top of the account list' }}">{{ '&#9733;'|safe if a.pinned else '&#9734;'|safe }}</button></form>{% endif %}
+      <b>@{{ username }}</b>
       {% if a and a.is_live %}<span class="live">LIVE</span>{% endif %}
       {% if not a %}<span class="grey small">(removed)</span>{% elif not a.enabled %}<span class="grey small">(paused)</span>{% endif %}
     </div>
@@ -19,6 +20,7 @@
     <div class="grey small">
       <a href="https://www.tiktok.com/@{{ username }}" target="_blank" rel="noopener noreferrer">tiktok.com/@{{ username }}&nbsp;&#8599;</a>
       {% if a and a.added_at %} &middot; watching since {{ a.added_at|day }}{% endif %}
+      {% if a and a.category %} &middot; in <a href="/?{{ {'cat': a.category}|urlencode }}">{{ a.category }}</a>{% endif %}
       {% if a and a.needs_login %} &middot; private, uses login{% endif %}
     </div>
   </div>
@@ -54,6 +56,12 @@
               <b>{{ 'On' if a.enabled else 'Paused' }}</b>
               <button class="pause">{{ 'Pause' if a.enabled else 'Resume' }}</button></form>
             <span class="help">{% if a.enabled %}Pausing stops all checks and downloads for @{{ username }} (a live being recorded stops too). Everything saved stays.{% else %}Nothing is checked or downloaded while paused.{% endif %}</span></td></tr>
+    <tr><td class="k"><label for="category">Category:</label></td>
+        <td><form method="post" action="/accounts/{{ username }}/category" class="inline">
+              <input id="category" name="category" list="catlist" maxlength="24" value="{{ a.category or '' }}" placeholder="none" autocomplete="off">
+              <datalist id="catlist">{% for c in cats %}<option value="{{ c }}">{% endfor %}</datalist>
+              <button>Save</button></form>
+            <span class="help">Pick one or type a new name. Clear the box for no category.</span></td></tr>
     <tr><td class="k">Download:</td>
         <td><div class="aprow">
             {% for field, label in [('do_posts', 'Posts'), ('do_stories', 'Stories'), ('do_lives', 'Lives')] %}

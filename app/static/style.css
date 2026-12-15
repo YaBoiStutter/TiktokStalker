@@ -635,3 +635,26 @@ form.inline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4
 /* sitting above the page: keep a long list short, so it doesn't push everything down */
 @media (max-width: 1339px) { .side.left .side-body { max-height: 130px; overflow-y: auto; } }
 body.w-wide .side.left .side-body, body.w-full .side.left .side-body { max-height: 130px; overflow-y: auto; }
+
+/* ---- pinned accounts and categories ---- */
+.pinf { display: inline; margin: 0; }
+button.pin { min-width: 0; padding: 0 1px; border: 0; background: none; box-shadow: none; font: 15px/1 Arial, sans-serif; color: #8a8aa8; cursor: pointer; }
+button.pin:hover, button.pin.on { color: #d99a00; }
+table.grid tr.pinned > td { background: #fffae3; }
+.catbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0 0 8px; font-size: 11px; }
+.catbar a { padding: 2px 8px; border: 1px solid #a0a0c0; background: #f4f4fa; color: #000; text-decoration: none; overflow-wrap: anywhere; }
+.catbar a:hover { background: #fff; }
+.catbar a.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: bold; }
+.catbar .n { color: #666; font-weight: normal; }
+.catbar a.on .n { color: var(--accent-pale); }
+.catedit { display: flex; gap: 4px; margin-left: auto; }
+.catedit form { margin: 0; }
+.catedit button { font-size: 11px; padding: 1px 7px; }
+.catpick { margin: 3px 0 0; }
+.catpick select { max-width: 130px; font-size: 10px; padding: 0 1px; border-color: #c8c8dc; background: transparent; }
+.catpick select.none { color: #777; }
+#addcat select { max-width: 130px; height: 22px; }
+@media (max-width: 640px) { .addrow { flex-wrap: wrap; } .addrow textarea { flex-basis: 100%; } #addcat { margin-left: auto; } }
+/* stacked rows on phones: tint the whole card, not just the cells */
+table.grid tbody tr:nth-child(even) { background: #f6f6fa; }
+table.grid tbody tr.pinned { background: #fffae3; }

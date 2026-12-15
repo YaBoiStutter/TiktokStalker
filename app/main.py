@@ -236,8 +236,9 @@ def home(request: Request, msg: str | None = None) -> RedirectResponse:
         if msg:
             q["msg"] = msg
         return back(ref.path + ("?" + urlencode(q) if q else ""))
-    page_no = (parse_qs(ref.query).get("page") or [""])[0] if ref.path == "/" else ""
-    q = {k: v for k, v in (("page", page_no if page_no.isdigit() and page_no != "1" else ""), ("msg", msg)) if v}
+    was = parse_qs(ref.query) if ref.path == "/" else {}
+    page_no, cat = (was.get("page") or [""])[0], (was.get("cat") or [""])[0]
+    q = {k: v for k, v in (("cat", cat), ("page", page_no if page_no.isdigit() and page_no != "1" else ""), ("msg", msg)) if v}
     return back("/" + ("?" + urlencode(q) if q else ""))
 
 
@@ -353,6 +354,17 @@ _FLIP = {"newest first": "oldest first", "most first": "fewest first", "biggest 
          "A to Z": "Z to A"}
 
 
+PINNED, NO_CATEGORY = "~pinned", "~none"  # the filters that aren't categories (names can't start with ~)
+
+
+def category_name(raw) -> str | None:
+    """A tidy category name, or None for "no category". Matches an existing one whatever its capitals."""
+    name = " ".join(str(raw or "").split()).lstrip("~ ")[:24].strip()
+    if not name:
+        return None
+    return next((c for c in db.categories() if c.casefold() == name.casefold()), name)
+
+
 def accounts_ctx(request: Request) -> dict:
     now = time.time()
     recs = [
@@ -379,8 +391,8 @@ def accounts_ctx(request: Request) -> dict:
     def value(a):
         v = a.get(sort) or 0
         return (not v, v if rev else -v)  # biggest / newest first (or the reverse); "none" always last
-    # The chosen order, with "Reverse" flipping it. Live and recording accounts always stay on top and
-    # paused ones at the bottom; brand-new accounts only jump the queue in the default order.
+    # The chosen order, with "Reverse" flipping it. Pinned accounts always come first, then live and
+    # recording ones, with paused ones at the bottom; brand-new accounts only jump the queue in the default order.
     accts.sort(key=lambda a: a["username"], reverse=rev and sort == "username")
     if sort != "username":
         accts.sort(key=value)
@@ -390,6 +402,26 @@ def accounts_ctx(request: Request) -> dict:
         accts.sort(key=lambda a: -(a["added_at"] or 0) if a["is_new"] and a["enabled"] else 0)
         accts.sort(key=lambda a: (a["username"] not in worker.recordings, not a["is_live"],
                                   not a["is_new"], not a["enabled"]))
+    accts.sort(key=lambda a: not a["pinned"])
+    n_all = len(accts)
+    cats = db.categories()
+    filters = []  # (key, label, how many)
+    n_pinned = sum(1 for a in accts if a["pinned"])
+    if cats or n_pinned:
+        filters.append(("", "All", n_all))
+        if n_pinned:
+            filters.append((PINNED, "\u2605 Pinned", n_pinned))
+        filters += [(c, c, sum(1 for a in accts if a["category"] == c)) for c in cats]
+        loose = sum(1 for a in accts if not a["category"])
+        if cats and loose:
+            filters.append((NO_CATEGORY, "No category", loose))
+    cat = request.query_params.get("cat", "")
+    if cat not in {k for k, *_ in filters}:
+        cat = ""  # its last account has left it
+    if cat == PINNED:
+        accts = [a for a in accts if a["pinned"]]
+    elif cat:
+        accts = [a for a in accts if a["category"] == (None if cat == NO_CATEGORY else cat)]
     try:
         per = max(5, int(float(db.settings().get("per_page") or 25)))
     except ValueError:
@@ -408,7 +440,10 @@ def accounts_ctx(request: Request) -> dict:
     return {"accounts": accts, "recordings": recs, "busy": busy, "skipped": set(worker.skip_rooms),
             "sort": sort, "sort_rev": rev, "sorts": SORTS,
             "sort_dir": next(_FLIP[n] if rev else n for k, _, _, n in SORTS if k == sort),
-            "avatars": avatars, "page": page_no, "pages": pages, "n_accounts": total,
+            "avatars": avatars, "page": page_no, "pages": pages, "n_accounts": total, "n_all": n_all,
+            "cat": cat, "cats": cats, "filters": filters, "in_category": cat in cats,
+            "cat_label": next((label for k, label, _ in filters if k == cat), ""),
+            "cat_q": urlencode({"cat": cat}) + "&" if cat else "",
             "first": (page_no - 1) * per + 1, "last": (page_no - 1) * per + len(accts)}
 
 
@@ -444,12 +479,44 @@ async def sort_accounts(request: Request):
         db.set_setting("acct_sort", str(form.get("sort")))
     if "rev" in form:
         db.set_setting("acct_sort_rev", "1" if form.get("rev") == "1" else "0")
-    return back("/")
+    cat = (parse_qs(urlparse(request.headers.get("referer") or "").query).get("cat") or [""])[0]
+    return back("/" + ("?" + urlencode({"cat": cat}) if cat else ""))  # first page of the new order
+
+
+@route("/accounts/{username}/category", "POST")
+async def set_category(request: Request):
+    username = request.path_params["username"]
+    if not db.account(username):
+        return home(request)
+    name = category_name((await request.form()).get("category"))
+    db.update_account(username, category=name)
+    return home(request, f"@{username} is in {name}." if name else f"@{username} has no category.")
+
+
+@route("/categories/rename", "POST")
+async def rename_category(request: Request):
+    form = await request.form()
+    old, new = str(form.get("old", "")), category_name(form.get("new"))
+    if old not in db.categories() or not new:
+        return home(request)
+    if new.casefold() == old.casefold():  # only the capitals changed
+        new = " ".join(str(form.get("new")).split()).lstrip("~ ")[:24].strip()
+    db.rename_category(old, new)
+    return back("/?" + urlencode({"cat": new, "msg": f"{old} is now {new}."}))
+
+
+@route("/categories/remove", "POST")
+async def remove_category(request: Request):
+    old = str((await request.form()).get("old", ""))
+    n = db.rename_category(old, None) if old else 0
+    return back("/?" + urlencode({"msg": f"Removed the category {old}. Its {n} account{'s are' if n != 1 else ' is'} "
+                                         "still being watched."}) if n else "/")
 
 
 @route("/accounts/add", "POST")
 async def add_accounts(request: Request):
-    usernames = str((await request.form()).get("usernames", ""))
+    form = await request.form()
+    usernames, category, filed = str(form.get("usernames", "")), category_name(form.get("category")), 0
     added, bad, known, have = [], [], [], []
     for raw in re.split(r"[\s,;]+", usernames.strip()):  # one per line, spaces, commas: anything goes
         if not raw:
@@ -461,18 +528,24 @@ async def add_accounts(request: Request):
             known.append(f"@{u} is now @{now}, which you're already watching")  # an old name of theirs
         elif db.add_account(u):
             added.append(u)
+            if category:
+                db.update_account(u, category=category)
         elif u not in added and u not in have:
             have.append(u)
+            if category and not db.account(u)["category"]:  # never moves anyone out of another category
+                db.update_account(u, category=category)
+                filed += 1
     if added:
         log.info("added %s", ", ".join(added))
         worker.poke()
-    msg = f"added {len(added)}" + (f"; already watching {len(have)}" if have else "") + (f"; ignored invalid: {' '.join(bad)[:80]}" if bad else "")
+    msg = f"added {len(added)}" + (f" to {category}" if category and added else "") + (f"; already watching {len(have)}" if have else "") + (
+        f" ({filed} put in {category})" if filed else "") + (f"; ignored invalid: {' '.join(bad)[:80]}" if bad else "")
     if known:
         msg = "; ".join(known) if not added and not bad else msg + "; " + "; ".join(known)
     return home(request, msg)
 
 
-TOGGLES = {"enabled", "do_posts", "do_stories", "do_lives"}
+TOGGLES = {"enabled", "do_posts", "do_stories", "do_lives", "pinned"}
 
 
 @route("/accounts/{username}/toggle/{field}", "POST")
@@ -769,7 +842,7 @@ async def user_page(request: Request):
     return page(request, "user.html", username=username, a=a, kind=kind, kinds=KINDS, items=shown,
                 offset=0, next_offset=nxt, play=play, has_avatar=has_avatar,
                 limit=post_limit(a, s) if a else None, default_limit=post_limit({}, s),
-                qualities=tiktok.LIVE_QUALITIES,
+                cats=db.categories(), qualities=tiktok.LIVE_QUALITIES,
                 default_quality=dict(tiktok.LIVE_QUALITIES)[live_quality({}, s)],
                 msg=request.query_params.get("msg"), bios=bios, names=names, handles=handles,
                 bio_new=any(len(h) > 1 and time.time() - h[0]["first_seen"] < 7 * 86400 for h in (bios, handles)),

@@ -43,7 +43,9 @@ CREATE TABLE IF NOT EXISTS accounts (
     profile_checked REAL,
     renamed_from  TEXT,
     renamed_at    REAL,
-    live_quality  TEXT
+    live_quality  TEXT,
+    pinned        INTEGER NOT NULL DEFAULT 0,
+    category      TEXT
 );
 CREATE TABLE IF NOT EXISTS profile_history (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -131,7 +133,7 @@ ACCOUNT_FIELDS = {
     "next_stories", "next_live", "is_live", "n_posts", "n_stories", "n_lives",
     "last_error", "error_at", "needs_login", "bytes", "post_limit",
     "bio", "bio_link", "followers", "following", "hearts", "videos", "profile_checked",
-    "renamed_from", "renamed_at", "live_quality",
+    "renamed_from", "renamed_at", "live_quality", "pinned", "category",
 }
 
 
@@ -256,6 +258,9 @@ class DB:
                 c.execute("UPDATE accounts SET added_at = MIN(COALESCE(added_at, 9e99), "
                           "COALESCE((SELECT added_at FROM accounts WHERE username = ?), 9e99)) WHERE username = ?",
                           (old, new))
+                c.execute("UPDATE accounts SET pinned = MAX(pinned, (SELECT pinned FROM accounts WHERE username = ?)), "
+                          "category = COALESCE(category, (SELECT category FROM accounts WHERE username = ?)) "
+                          "WHERE username = ?", (old, old, new))
                 c.execute("DELETE FROM accounts WHERE username = ?", (old,))
             else:
                 c.execute("UPDATE accounts SET username = ? WHERE username = ?", (new, old))
@@ -276,6 +281,15 @@ class DB:
         if merge:
             self.tidy_history(new)
         return merge
+
+    # ---- categories: just a name on each account, so one exists for as long as somebody is in it ----
+    def categories(self) -> list[str]:
+        return sorted((r["category"] for r in self.conn.execute(
+            "SELECT DISTINCT category FROM accounts WHERE category IS NOT NULL")), key=str.casefold)
+
+    def rename_category(self, old: str, new: str | None) -> int:
+        """Rename a category everywhere, or take everyone out of it when new is None."""
+        return self.conn.execute("UPDATE accounts SET category = ? WHERE category = ?", (new, old)).rowcount
 
     def same_person(self, username: str, user_id: str) -> list[str]:
         """Other accounts with this TikTok ID: older names of the same person."""
