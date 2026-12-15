@@ -8,7 +8,7 @@
 <h2>Add account</h2>
 <div class="section">
   <form method="post" action="/accounts/add" class="addrow">
-    <input name="usernames" placeholder="username, @handle or profile URL (separate several with commas)" autocomplete="off" required>
+    <textarea name="usernames" id="addbox" rows="1" placeholder="username, @handle or profile URL - or paste a whole list" title="Paste as many as you like, one per line or separated by spaces or commas. Enter adds them, Shift+Enter starts a new line." aria-label="Usernames to add" autocomplete="off" autocapitalize="none" spellcheck="false" required></textarea>
     <button class="primary">Add</button>
   </form>
 </div>
@@ -33,6 +33,19 @@ setInterval(() => {
   swap("status", "/partials/status").catch(() => {});
 }, 10000);
 
+// The add box: one line until a list is pasted in, then it grows to fit (and scrolls past 12 or so).
+const addBox = document.getElementById("addbox");
+function fitAdd() {
+  addBox.style.height = "auto";
+  addBox.style.height = Math.min(addBox.scrollHeight + 2, 200) + "px";
+}
+addBox.addEventListener("input", fitAdd);
+addBox.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+  e.preventDefault();
+  addBox.form.requestSubmit();
+});
+
 // Buttons and tick boxes on this page update the lists in place instead of reloading the page.
 const content = document.querySelector(".content");
 content.addEventListener("submit", async (e) => {
@@ -52,7 +65,7 @@ content.addEventListener("submit", async (e) => {
     }
     const m = doc.querySelector(".content > .msg");
     if (m) toast(m.textContent);
-    if (f.classList.contains("addrow")) f.reset();
+    if (f.classList.contains("addrow")) { f.reset(); fitAdd(); }
   } catch (err) {
     location.reload();  // something went wrong: fall back to a fresh page
   } finally {

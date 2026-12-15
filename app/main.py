@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import io
 import logging
+import re
 import secrets
 import shutil
 import time
@@ -407,8 +408,10 @@ async def sort_accounts(request: Request):
 @route("/accounts/add", "POST")
 async def add_accounts(request: Request):
     usernames = str((await request.form()).get("usernames", ""))
-    added, bad, known = [], [], []
-    for raw in usernames.replace(",", "\n").split():
+    added, bad, known, have = [], [], [], []
+    for raw in re.split(r"[\s,;]+", usernames.strip()):  # one per line, spaces, commas: anything goes
+        if not raw:
+            continue
         u = normalize_username(raw)
         if u is None:
             bad.append(raw)
@@ -416,10 +419,12 @@ async def add_accounts(request: Request):
             known.append(f"@{u} is now @{now}, which you're already watching")  # an old name of theirs
         elif db.add_account(u):
             added.append(u)
+        elif u not in added and u not in have:
+            have.append(u)
     if added:
         log.info("added %s", ", ".join(added))
         worker.poke()
-    msg = f"added {len(added)}" + (f"; ignored invalid: {' '.join(bad)[:80]}" if bad else "")
+    msg = f"added {len(added)}" + (f"; already watching {len(have)}" if have else "") + (f"; ignored invalid: {' '.join(bad)[:80]}" if bad else "")
     if known:
         msg = "; ".join(known) if not added and not bad else msg + "; " + "; ".join(known)
     return home(request, msg)

@@ -3,6 +3,10 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.11 - 2026-12-15
+- Paste a whole list of usernames into Add account, one per line - no commas needed
+- Adding a list now says how many you were already watching
+
 ## 1.2.10 - 2026-12-13
 - Each account's page has a new Settings tab next to Info, with everything for that account in one place: pause or resume, what to download, video history, live recording quality, and removing the account
 - The Overview box is back to just the stats
