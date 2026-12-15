@@ -8,7 +8,7 @@
 <h2>Add account</h2>
 <div class="section">
   <form method="post" action="/accounts/add" class="addrow">
-    <textarea name="usernames" id="addbox" rows="1" placeholder="username, @handle or profile URL - or paste a whole list" title="Paste as many as you like, one per line or separated by spaces or commas. Enter adds them, Shift+Enter starts a new line." aria-label="Usernames to add" autocomplete="off" autocapitalize="none" spellcheck="false" required></textarea>
+    <textarea name="usernames" id="addbox" rows="1" placeholder="usernames or links, one or many" title="Paste as many as you like, one per line or separated by spaces or commas. Enter adds them, Shift+Enter starts a new line." aria-label="Usernames to add" autocomplete="off" autocapitalize="none" spellcheck="false" required></textarea>
     <button class="primary">Add</button>
   </form>
 </div>
@@ -63,6 +63,7 @@ content.addEventListener("submit", async (e) => {
       const fresh = doc.getElementById(id);
       if (fresh) document.getElementById(id).innerHTML = fresh.innerHTML;
     }
+    newBox.show(doc.getElementById("newbox").innerHTML);  // "Just added", on the left
     const m = doc.querySelector(".content > .msg");
     if (m) toast(m.textContent);
     if (f.classList.contains("addrow")) { f.reset(); fitAdd(); }

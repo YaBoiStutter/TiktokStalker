@@ -3,6 +3,9 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.12 - 2026-12-15
+- Accounts you've just added show in a "Just added" box on the left for two minutes, with how they're getting on, then it disappears
+
 ## 1.2.11 - 2026-12-15
 - Paste a whole list of usernames into Add account, one per line - no commas needed
 - Adding a list now says how many you were already watching

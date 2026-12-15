@@ -1,0 +1,14 @@
+{% if fresh %}
+<div class="side-top" data-now="{{ now }}"><b>Just added</b> <span class="cnt">{{ fresh|length }}</span></div>
+<div class="side-body">
+{% for n in fresh %}
+  <div class="nw" data-until="{{ n.until }}"{% if loop.index > 10 %} hidden{% endif %}>
+    {% if n.avatar %}<img class="avatar sm" src="/avatar/{{ n.username }}" alt="" width="28" height="28">
+    {% else %}<span class="avatar sm blank">{{ n.username[0]|upper }}</span>{% endif %}
+    <div class="nw-txt"><a href="/u/{{ n.username }}"><b>@{{ n.username }}</b></a><br>
+      <span class="{{ n.cls }}"{% if n.cls == 'err' %} title="{{ n.status }}"{% endif %}>{{ n.status }}</span></div>
+  </div>
+{% endfor %}
+{% if fresh|length > 10 %}<p class="grey none">and {{ fresh|length - 10 }} more</p>{% endif %}
+</div>
+{% endif %}

@@ -29,6 +29,7 @@
   <div class="foot">TikTok Stalker v{{ app_version }}{% if update %} <a href="#" id="upd-open" class="upd-link" title="See what's new in v{{ update.latest }}">(v{{ update.latest }} available)</a>{% endif %} - YaBoiStutter - <a href="https://github.com/YaBoiStutter/TiktokStalker" target="_blank" rel="noopener noreferrer">github.com/YaBoiStutter/TiktokStalker</a></div>
 </div>
 <div class="box side{{ ' empty' if not lives }}" id="livebox" aria-live="polite">{% include "_live.html" %}</div>
+<div class="box side left{{ ' empty' if not fresh }}" id="newbox">{% include "_new.html" %}</div>
 </div>
 <script>
 // "Currently LIVE" box: timers tick every second, everything else refreshes every 5 s.
@@ -59,6 +60,36 @@
   sync();
   setInterval(tick, 1000);
   setInterval(refresh, 5000);
+})();
+// "Just added" box: each account leaves after a couple of minutes, and the box goes with the last one.
+// It only asks the server for news while it's showing somebody.
+var newBox = (function () {
+  var box = document.getElementById("newbox"), skew = 0;
+  function show(html) {
+    if (html !== undefined) box.innerHTML = html;
+    var top = box.querySelector("[data-now]");
+    if (top) skew = parseFloat(top.getAttribute("data-now")) - Date.now() / 1000;
+    box.classList.toggle("empty", !box.querySelector(".nw"));
+  }
+  async function refresh() {
+    if (document.hidden || box.classList.contains("empty")) return;
+    try {
+      var r = await fetch("/partials/new", {credentials: "same-origin"});
+      if (r.ok) show(await r.text());
+    } catch (e) {}
+  }
+  function expire() {
+    var now = Date.now() / 1000 + skew, gone = 0;
+    box.querySelectorAll(".nw").forEach(function (el) {
+      if (parseFloat(el.getAttribute("data-until")) <= now) { el.remove(); gone++; }
+    });
+    if (!gone) return;
+    if (box.querySelector(".nw")) refresh(); else show("");
+  }
+  show();
+  setInterval(expire, 1000);
+  setInterval(refresh, 5000);
+  return {show: show};
 })();
 // Small message that slides up at the bottom of the screen.
 var toastTimer;

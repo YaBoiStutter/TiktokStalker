@@ -136,8 +136,45 @@ def page(request: Request, name: str, **ctx) -> HTMLResponse:
         for k, v in status_ctx().items():
             ctx.setdefault(k, v)
         ctx.setdefault("lives", live_ctx())
+        ctx.setdefault("fresh", new_ctx())
         ctx.setdefault("update", worker.updates.state())
     return templates.TemplateResponse(request, name, ctx)
+
+
+NEW_FOR = 120  # seconds an account stays in the "Just added" box
+
+
+def new_ctx() -> list[dict]:
+    """Accounts added in the last couple of minutes and how they're getting on, newest first."""
+    now = time.time()
+    out = []
+    for a in db.accounts():
+        u = a["username"]
+        if not 0 <= now - (a["added_at"] or 0) < NEW_FOR:
+            continue
+        busy = {kind for name, kind in worker.busy if name == u}
+        saved = [f"{a[f]} {one if a[f] == 1 else many}" for f, one, many in (
+            ("n_posts", "post", "posts"), ("n_stories", "story", "stories"), ("n_lives", "live", "lives")) if a[f]]
+        if not a["enabled"]:
+            status, cls = "Paused", "grey"
+        elif a["last_error"]:
+            status, cls = a["last_error"], "err"
+        elif a["is_live"]:
+            status, cls = "LIVE now", "live"
+        elif "posts" in busy:
+            status, cls = "Getting posts...", "grey"
+        elif busy:
+            status, cls = "Checking...", "grey"
+        elif saved:
+            status, cls = "Saved " + ", ".join(saved), "grey"
+        elif a["last_posts"] or a["last_stories"] or a["last_live"]:
+            status, cls = "Checked, nothing new yet", "grey"
+        else:
+            status, cls = "Starting...", "grey"
+        out.append({"username": u, "avatar": avatar_path(u).exists(), "status": status, "cls": cls,
+                    "added": a["added_at"], "until": a["added_at"] + NEW_FOR})
+    out.sort(key=lambda n: -n["added"])
+    return out
 
 
 def live_ctx() -> list[dict]:
@@ -383,6 +420,11 @@ async def index(request: Request):
 @route("/partials/accounts")
 async def accounts_partial(request: Request):
     return page(request, "_accounts.html", **accounts_ctx(request))
+
+
+@route("/partials/new")
+async def new_partial(request: Request):
+    return page(request, "_new.html")
 
 
 @route("/partials/live")
