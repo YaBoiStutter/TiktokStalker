@@ -464,6 +464,15 @@ class Worker:
                 except tiktok.UserNotFound:
                     await self._probe_rename(sess, username)  # raises Renamed or a clear "not found"
                     raise
+                except tiktok.ProfileHidden:
+                    if a and a["user_id"]:  # still there, and we already know who they are
+                        return {"user_id": a["user_id"], "sec_uid": a["sec_uid"], "nickname": a["nickname"],
+                                "room_id": None, "is_live": False}
+                    if not tiktok.has_cookies():
+                        raise tiktok.LoginRequired("TikTok only shows this profile to logged-in visitors - "
+                                                   "paste cookies from a logged-in TikTok account in Settings")
+                    async with tiktok.new_session(s["proxy"], login=True) as member:
+                        info = await tiktok.user_detail(member, username)
             if info.get("avatar") and self._avatar_due(username):
                 await self._save_avatar(sess, username, info["avatar"])
         self.db.update_account(username, user_id=info["user_id"], sec_uid=info["sec_uid"],
@@ -522,6 +531,8 @@ class Worker:
                 except tiktok.UserNotFound:
                     await self._probe_rename(sess, username)
                     raise
+                except tiktok.ProfileHidden:
+                    info = await self._hidden_profile(sess, username)
                 if info.get("avatar") and self._avatar_due(username):
                     await self._save_avatar(sess, username, info["avatar"])
         except Renamed:
@@ -538,6 +549,17 @@ class Worker:
         if not self.db.account(username):
             return
         now = time.time()
+        if "isn't on TikTok any more" in (self.db.account(username)["last_error"] or ""):
+            self.db.update_account(username, last_error=None, error_at=None)  # they're back
+        if info.get("hidden"):
+            if info.get("signature") and self.db.record_profile(username, "bio", info["signature"], now):
+                log.info("[%s] changed their bio", username)
+            if info.get("nickname") and self.db.record_profile(username, "name", info["nickname"], now):
+                log.info("[%s] changed their name to %r", username, info["nickname"])
+            self.db.update_account(username, profile_checked=now,
+                                   **{f: info[k] for f, k in (("bio", "signature"), ("nickname", "nickname"))
+                                      if info.get(k)})
+            return
         if self.db.record_profile(username, "bio", info["signature"], now):
             log.info("[%s] changed their bio", username)
         if info.get("nickname") is not None and self.db.record_profile(username, "name", info["nickname"], now):
@@ -552,6 +574,14 @@ class Worker:
         )
         self._merge_old_names(username, info["user_id"])
 
+    async def _hidden_profile(self, sess, username: str) -> dict:
+        """Their profile page is only for logged-in visitors. The live lookup still gives the name, bio
+        and picture (not the follower counts) of anyone who has ever been live; otherwise nothing new."""
+        try:
+            return {**await tiktok.room_info(sess, username), "hidden": True}
+        except tiktok.UserNotFound:
+            return {"hidden": True}
+
     # -- username changes ----------------------------------------------------
     async def _probe_rename(self, sess, username: str) -> None:
         """@username has vanished from TikTok. Look the account up by its permanent ID: if it's there
@@ -565,8 +595,7 @@ class Worker:
         try:
             info = await tiktok.user_by_id(sess, a["user_id"])
         except tiktok.UserNotFound:
-            raise tiktok.UserNotFound("@%s isn't on TikTok any more - the account was deleted or banned, "
-                                      "or is hidden from logged-out visitors" % username) from None
+            raise tiktok.UserNotFound("@%s isn't on TikTok any more - the account looks deleted or banned" % username) from None
         new = info.get("username")
         if not new or new == username:
             raise tiktok.TikTokError("their profile didn't load (TikTok hiccup?) - trying again later")

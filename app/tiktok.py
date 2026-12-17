@@ -32,6 +32,10 @@ class LoginRequired(TikTokError):
     pass
 
 
+class ProfileHidden(LoginRequired):
+    """The account exists, but TikTok only shows its profile page to logged-in visitors."""
+
+
 def normalize_username(raw: str) -> str | None:
     s = raw.strip()
     m = re.search(r"tiktok\.com/@([A-Za-z0-9._]+)", s)
@@ -109,6 +113,7 @@ async def room_info(s: AsyncSession, username: str) -> dict:
         "sec_uid": user.get("secUid"),
         "nickname": user.get("nickname"),
         "avatar": user.get("avatarThumb") or user.get("avatarMedium"),
+        "signature": user.get("signature") or "",
         "room_id": user.get("roomId"),
         "is_live": status == 2,
         "live_started": started,  # when the broadcast began (TikTok's clock)
@@ -128,7 +133,16 @@ async def user_by_id(s: AsyncSession, user_id: str) -> dict:
     r = await s.get(f"https://www.tiktok.com/share/user/{user_id}", allow_redirects=True)
     if "/404" in str(r.url):
         raise UserNotFound("no account with this ID")
-    info = _profile(r)
+    try:
+        info = _profile(r)
+    except ProfileHidden:  # the page is blank, but the address it sent us to still has their name in it
+        name = normalize_username(str(r.url))
+        if not name:
+            raise
+        try:
+            info = {**await room_info(s, name), "username": name}
+        except UserNotFound:  # never been live, so there's nothing to compare: go by the redirect
+            info = {"user_id": str(user_id), "username": name}
     if info["user_id"] != str(user_id):  # never trust a redirect to someone else
         raise TikTokError("the ID lookup came back with a different account")
     return info
@@ -141,6 +155,9 @@ def _profile(r) -> dict:
     detail = json.loads(m.group(1)).get("__DEFAULT_SCOPE__", {}).get("webapp.user-detail") or {}
     user = (detail.get("userInfo") or {}).get("user") or {}
     if not user.get("id"):
+        # 10221 = no such user. 209002 = there is one, but the page is blank unless you're logged in.
+        if detail.get("statusCode") == 209002:
+            raise ProfileHidden("TikTok only shows this profile to logged-in visitors")
         raise UserNotFound("user not found - check the spelling of the username")
     st = (detail.get("userInfo") or {}).get("statsV2") or (detail.get("userInfo") or {}).get("stats") or {}
 
