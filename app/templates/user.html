@@ -56,12 +56,12 @@
               <b>{{ 'On' if a.enabled else 'Paused' }}</b>
               <button class="pause">{{ 'Pause' if a.enabled else 'Resume' }}</button></form>
             <span class="help">{% if a.enabled %}Pausing stops all checks and downloads for @{{ username }} (a live being recorded stops too). Everything saved stays.{% else %}Nothing is checked or downloaded while paused.{% endif %}</span></td></tr>
-    <tr><td class="k"><label for="category">Category:</label></td>
+    <tr><td class="k">Category:</td>
         <td><form method="post" action="/accounts/{{ username }}/category" class="inline">
-              <input id="category" name="category" list="catlist" maxlength="24" value="{{ a.category or '' }}" placeholder="none" autocomplete="off">
-              <datalist id="catlist">{% for c in cats %}<option value="{{ c }}">{% endfor %}</datalist>
-              <button>Save</button></form>
-            <span class="help">Pick one or type a new name. Clear the box for no category.</span></td></tr>
+              <input type="hidden" name="category" value="{{ a.category or '' }}">
+              <button type="button" class="catbtn" data-menu="pick" data-save aria-haspopup="menu" aria-expanded="false" aria-label="Category: {{ a.category or 'none' }}"><span class="t">{{ a.category or 'No category' }}</span> <span class="car" aria-hidden="true">&#9660;</span></button></form>
+            <span id="catnames" data-cats='{{ cats|tojson }}' hidden></span>
+            <span class="help">Groups accounts on the Accounts page. Saves as soon as you choose.</span></td></tr>
     <tr><td class="k">Download:</td>
         <td><div class="aprow">
             {% for field, label in [('do_posts', 'Posts'), ('do_stories', 'Stories'), ('do_lives', 'Lives')] %}
@@ -189,6 +189,7 @@
 {% endblock %}
 
 {% block scripts %}
+{% include "_catmenu.html" %}
 <script>
 (function () {
   const USER = {{ username|tojson }}, KIND = {{ kind|tojson }};

@@ -3,6 +3,11 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.14 - 2026-12-17
+- Tidier categories: a small tag next to the name instead of a menu on every row, and tabs along the top of the list
+- Click a tag to change it; hover over an account without one to add it
+- Renaming and removing a category are now under Edit, at the end of the tabs
+
 ## 1.2.13 - 2026-12-15
 - Pin accounts: click the star next to a name to keep it at the top of the list
 - Categories: put accounts in groups of your own and filter the list by them

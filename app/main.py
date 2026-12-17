@@ -442,7 +442,6 @@ def accounts_ctx(request: Request) -> dict:
             "sort_dir": next(_FLIP[n] if rev else n for k, _, _, n in SORTS if k == sort),
             "avatars": avatars, "page": page_no, "pages": pages, "n_accounts": total, "n_all": n_all,
             "cat": cat, "cats": cats, "filters": filters, "in_category": cat in cats,
-            "cat_label": next((label for k, label, _ in filters if k == cat), ""),
             "cat_q": urlencode({"cat": cat}) + "&" if cat else "",
             "first": (page_no - 1) * per + 1, "last": (page_no - 1) * per + len(accts)}
 

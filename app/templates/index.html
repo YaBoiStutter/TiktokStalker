@@ -9,11 +9,7 @@
 <div class="section">
   <form method="post" action="/accounts/add" class="addrow">
     <textarea name="usernames" id="addbox" rows="1" placeholder="usernames or links, one or many" title="Paste as many as you like, one per line or separated by spaces or commas. Enter adds them, Shift+Enter starts a new line." aria-label="Usernames to add" autocomplete="off" autocapitalize="none" spellcheck="false" required></textarea>
-    <span id="addcat"><select name="category" aria-label="Category to add them to" title="Category to add them to" onchange="pickCategory(this)">
-      <option value="">No category</option>
-      {% for c in cats %}<option {{ 'selected' if c == cat }}>{{ c }}</option>{% endfor %}
-      <option value="~new">New category&hellip;</option>
-    </select></span>
+    <span id="addcat"><input type="hidden" name="category" value="{{ cat if in_category }}"><button type="button" class="catbtn" data-menu="pick" aria-haspopup="menu" aria-expanded="false" title="Category to add them to"><span class="t">{{ cat if in_category else 'No category' }}</span> <span class="car" aria-hidden="true">&#9660;</span></button></span>
     <button class="primary">Add</button>
   </form>
 </div>
@@ -22,6 +18,7 @@
 {% endblock %}
 
 {% block scripts %}
+{% include "_catmenu.html" %}
 <script>
 // Refresh status and the account table every 10s.
 async function swap(id, url) {
@@ -31,27 +28,13 @@ async function swap(id, url) {
 }
 setInterval(() => {
   if (document.hidden) return;
-  if (document.activeElement && document.activeElement.closest(".sortbar, .catpick")) return;  // don't snatch an open menu
+  if (catMenu.isOpen() || document.activeElement && document.activeElement.closest(".sortbar")) return;  // don't snatch an open menu
   // stay on the page and category being viewed
   const here = new URLSearchParams(location.search), q = new URLSearchParams({page: here.get("page") || "1"});
   if (here.get("cat")) q.set("cat", here.get("cat"));
   swap("accounts", "/partials/accounts?" + q).catch(() => {});
   swap("status", "/partials/status").catch(() => {});
 }, 10000);
-
-// Category menus: "New category..." asks for its name. In the list, choosing saves straight away.
-function pickCategory(sel, save) {
-  if (sel.value === "~new") {
-    const name = (prompt("Name for the new category:") || "").replace(/\s+/g, " ").replace(/^[~ ]+/, "").trim().slice(0, 24);
-    if (!name) {  // cancelled: back to what it was
-      sel.selectedIndex = Math.max(0, [...sel.options].findIndex((o) => o.defaultSelected));
-      return;
-    }
-    const opt = new Option(name, name, true, true);
-    sel.add(opt, sel.options.length - 1);
-  }
-  if (save) sel.form.requestSubmit();
-}
 
 // The add box: one line until a list is pasted in, then it grows to fit (and scrolls past 12 or so).
 const addBox = document.getElementById("addbox");
@@ -73,11 +56,6 @@ content.addEventListener("submit", async (e) => {
   if (e.defaultPrevented || f.method.toLowerCase() !== "post") return;
   e.preventDefault();
   if (f.dataset.confirm && !confirm(f.dataset.confirm)) return;
-  if (f.dataset.ask) {
-    const name = prompt(f.dataset.ask, f.elements.new.value);
-    if (!name || !name.trim()) return;
-    f.elements.new.value = name;
-  }
   if (f.dataset.busy) return;
   f.dataset.busy = "1";
   try {

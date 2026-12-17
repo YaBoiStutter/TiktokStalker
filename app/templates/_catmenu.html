@@ -1,0 +1,113 @@
+<script>
+// The category menu: one small pop-up shared by every category button.
+//   .catbtn[data-menu=pick]  sets the hidden "category" field of its form (and saves it, with data-save)
+//   .catbtn[data-menu=edit]  renames or removes the category being viewed
+var catMenu = (function () {
+  var box = null, btn = null;
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function tidy(s) { return s.replace(/\s+/g, " ").replace(/^[~ ]+/, "").slice(0, 24).trim(); }
+  function names() {
+    var n = document.getElementById("catnames");
+    return n ? JSON.parse(n.dataset.cats) : [];
+  }
+  function close(refocus) {
+    if (!box) return;
+    box.remove(); box = null;
+    btn.setAttribute("aria-expanded", "false");
+    if (refocus && btn.isConnected) btn.focus();
+  }
+  function item(text, run, on, cls) {
+    var b = el("button", "mi" + (cls ? " " + cls : ""), text);
+    b.type = "button";
+    if (on !== undefined) { b.setAttribute("role", "menuitemradio"); b.setAttribute("aria-checked", on ? "true" : "false"); }
+    else b.setAttribute("role", "menuitem");
+    b.addEventListener("click", run);
+    return b;
+  }
+  // The list may have refreshed since the menu opened, so forms are looked up when they're needed.
+  function form(action) { return document.querySelector('form[action="' + CSS.escape(action) + '"]'); }
+  function choose(action, save, name) {
+    close(true);
+    var f = form(action);
+    if (!f) return;
+    f.elements.category.value = name;
+    if (save) return f.requestSubmit();
+    f.querySelector(".catbtn .t").textContent = name || "No category";
+  }
+  function ask(label, value, done) {  // swaps the menu for a name box
+    var f = el("form", "ask"), l = el("label", "", label), row = el("div", "row"), i = el("input"), ok = el("button", "", "OK");
+    i.maxLength = 24; i.value = value; i.autocomplete = "off"; i.setAttribute("aria-label", label);
+    row.append(i, ok); f.append(l, row);
+    f.addEventListener("submit", function (e) {
+      e.preventDefault(); e.stopPropagation();
+      var name = tidy(i.value);
+      if (name) done(name); else i.focus();
+    });
+    box.removeAttribute("role");
+    box.replaceChildren(f);
+    place(); i.focus(); i.select();
+  }
+  function place() {
+    var r = btn.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
+    var left = btn.dataset.menu === "edit" ? r.right - w : r.left;
+    var up = r.bottom + h + 6 > innerHeight && r.top - h > 4;
+    box.style.left = Math.max(4, Math.min(left, document.documentElement.clientWidth - w - 4)) + scrollX + "px";
+    box.style.top = (up ? r.top - h - 1 : r.bottom + 1) + scrollY + "px";
+  }
+  function open(b) {
+    btn = b;
+    box = el("div", "catmenu"); box.setAttribute("role", "menu");
+    if (b.dataset.menu === "edit") {
+      box.append(
+        item("Rename…", function () {
+          ask("New name", b.dataset.name, function (name) {
+            close();
+            var f = form("/categories/rename");
+            if (f) { f.elements.new.value = name; f.requestSubmit(); }
+          });
+        }),
+        item("Remove category", function () { close(); var f = form("/categories/remove"); if (f) f.requestSubmit(); }, undefined, "danger"));
+    } else {
+      var action = b.form.getAttribute("action"), save = "save" in b.dataset, now = b.form.elements.category.value, all = names();
+      if (now && !all.includes(now)) all.push(now);  // a new one, chosen for the add box but not used yet
+      var list = el("div", "list");
+      all.forEach(function (c) { list.append(item(c, function () { choose(action, save, c); }, c === now)); });
+      if (all.length) box.append(list, item("No category", function () { choose(action, save, ""); }, !now), el("div", "sep"));
+      box.append(item("New category…", function () {
+        ask("New category", "", function (name) {
+          choose(action, save, all.find(function (c) { return c.toLowerCase() === name.toLowerCase(); }) || name);
+        });
+      }));
+    }
+    document.body.append(box);
+    b.setAttribute("aria-expanded", "true");
+    place();
+    (box.querySelector('[aria-checked="true"]') || box.querySelector(".mi")).focus({preventScroll: true});
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest(".catbtn");
+    if (b) { var same = box && b === btn; close(); if (!same) open(b); }
+  });
+  document.addEventListener("mousedown", function (e) {
+    if (box && !box.contains(e.target) && !e.target.closest(".catbtn")) close();
+  });
+  document.addEventListener("keydown", function (e) {
+    if (!box) return;
+    if (e.key === "Escape") { e.preventDefault(); close(true); }
+    else if (e.key === "Tab" && !box.querySelector(".ask")) close(true);
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      var all = [...box.querySelectorAll(".mi")], i = all.indexOf(document.activeElement);
+      if (!all.length) return;
+      e.preventDefault();
+      all[(i + (e.key === "ArrowDown" ? 1 : -1) + all.length) % all.length].focus();
+    }
+  });
+  addEventListener("resize", function () { if (box) place(); });
+  return {isOpen: function () { return !!box; }};
+})();
+</script>

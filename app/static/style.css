@@ -641,19 +641,41 @@ body.w-wide .side.left .side-body, body.w-full .side.left .side-body { max-heigh
 button.pin { min-width: 0; padding: 0 1px; border: 0; background: none; box-shadow: none; font: 15px/1 Arial, sans-serif; color: #8a8aa8; cursor: pointer; }
 button.pin:hover, button.pin.on { color: #d99a00; }
 table.grid tr.pinned > td { background: #fffae3; }
-.catbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0 0 8px; font-size: 11px; }
-.catbar a { padding: 2px 8px; border: 1px solid #a0a0c0; background: #f4f4fa; color: #000; text-decoration: none; overflow-wrap: anywhere; }
-.catbar a:hover { background: #fff; }
-.catbar a.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: bold; }
-.catbar .n { color: #666; font-weight: normal; }
-.catbar a.on .n { color: var(--accent-pale); }
-.catedit { display: flex; gap: 4px; margin-left: auto; }
-.catedit form { margin: 0; }
-.catedit button { font-size: 11px; padding: 1px 7px; }
-.catpick { margin: 3px 0 0; }
-.catpick select { max-width: 130px; font-size: 10px; padding: 0 1px; border-color: #c8c8dc; background: transparent; }
-.catpick select.none { color: #777; }
-#addcat select { max-width: 130px; height: 22px; }
+.cattabs { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 2px; padding: 6px 8px 0; background: #d4d0c8;
+           border: 1px solid #a0a0c0; border-top: 0; border-bottom: 1px solid #808080; }
+.cattabs a { padding: 3px 10px; margin-bottom: -1px; font-size: 11px; color: #000; text-decoration: none; overflow-wrap: anywhere;
+             background: #e8e6e0; border: 1px solid #808080; border-bottom-color: #808080; }
+.cattabs a:hover { background: #fff; }
+.cattabs a.on { background: #fff; border-bottom-color: #fff; font-weight: bold; padding-top: 5px; }
+.cattabs .n { color: #666; font-weight: normal; }
+.cattabs .edit { margin: 0 0 4px auto; padding: 1px 6px; }
+.catbtn .car { font-size: 7px; vertical-align: 1px; margin-left: 2px; }
+.catbtn .t { display: inline-block; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.catf { display: inline; margin: 0; }
+.catbtn.tag { max-width: 130px; padding: 0 5px; margin-left: 2px; border: 1px solid #a0a0c0; background: #e4e4ee; color: var(--accent);
+              font-size: 10px; line-height: 13px; vertical-align: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.catbtn.tag:hover, .catbtn.tag[aria-expanded="true"] { background: #fff; border-color: var(--accent); }
+.catbtn.tag.add { background: none; border-color: transparent; color: #666; }
+.catbtn.tag.add:hover, .catbtn.tag.add[aria-expanded="true"] { background: #fff; border-color: #a0a0c0; color: var(--accent); }
+@media (hover: hover) {  /* with a mouse, "+ category" waits until you're on the row */
+  .catbtn.quiet { opacity: 0; }
+  tr:hover .catbtn.quiet, .catbtn.quiet:focus-visible, .catbtn.quiet[aria-expanded="true"] { opacity: 1; }
+}
+.catmenu { position: absolute; z-index: 30; min-width: 140px; max-width: 240px; box-sizing: border-box; padding: 2px; background: #d4d0c8;
+           border: 2px outset #f4f2ee; box-shadow: 2px 2px 0 rgba(0, 0, 0, .35); font-size: 11px; }
+.catmenu .list { max-height: 220px; overflow-y: auto; }
+.catmenu .mi { display: block; position: relative; width: 100%; padding: 3px 14px 3px 22px; border: 0; background: none; text-align: left;
+               overflow-wrap: anywhere; }
+.catmenu .mi:hover, .catmenu .mi:focus { background: var(--accent); color: #fff; outline: 0; }
+.catmenu:hover .mi:focus:not(:hover) { background: none; color: #000; }
+.catmenu .mi[aria-checked="true"]::before { content: "\2713"; position: absolute; left: 7px; font-weight: bold; }
+.catmenu .sep { margin: 3px 2px; border-top: 1px solid #808080; border-bottom: 1px solid #fff; }
+.catmenu .ask { margin: 0; padding: 5px 6px 6px; }
+.catmenu .ask label { display: block; margin-bottom: 3px; font-weight: bold; color: var(--accent); }
+.catmenu .row { display: flex; gap: 4px; }
+.catmenu .row input { width: 150px; min-width: 0; }
+#addcat .catbtn, .addrow .primary { height: 22px; padding-top: 0; padding-bottom: 0; }
+@media (max-width: 640px) { .catmenu .mi { padding-top: 7px; padding-bottom: 7px; } .catmenu .row input { font-size: 16px; } }
 @media (max-width: 640px) { .addrow { flex-wrap: wrap; } .addrow textarea { flex-basis: 100%; } #addcat { margin-left: auto; } }
 /* stacked rows on phones: tint the whole card, not just the cells */
 table.grid tbody tr:nth-child(even) { background: #f6f6fa; }
