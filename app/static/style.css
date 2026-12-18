@@ -40,6 +40,7 @@ a:hover { color: #c00; }
 }
 .top h1 { margin: 0; font: bold 18px Arial, Helvetica, sans-serif; letter-spacing: .5px; }
 .top .info { font-size: 11px; color: var(--accent-pale); }
+.top .info span { white-space: nowrap; }
 
 /* tabs */
 .tabs {

@@ -15,7 +15,7 @@
 <div class="box main">
   <div class="top">
     <h1>TikTok <span class="rainbow" aria-label="Stalker">{% for ch in "Stalker" %}<span style="--i:{{ loop.index0 }}" aria-hidden="true">{{ ch }}</span>{% endfor %}</span></h1>
-    <span class="info">yt-dlp {{ ytdlp }} &middot; {{ disk }} &middot; up {{ uptime }}</span>
+    <span class="info">yt-dlp {{ ytdlp }} &middot; {% if total_bytes is not none %}<span title="Everything in the downloads folder">{{ total_bytes|size }} used</span> &middot; {% endif %}<span>{{ disk }}</span> &middot; <span>up {{ uptime }}</span></span>
   </div>
   {% if holiday %}<div class="holiday">{% if holiday.theme == 'stgeorge' %}<span class="ico flag"></span>{% elif holiday.theme == 'easter' %}<span class="ico egg"></span>{% elif holiday.key == 'remembrance' %}<span class="ico poppy"></span>{% endif %}{{ holiday.text }}</div>{% endif %}
   <div class="tabs">

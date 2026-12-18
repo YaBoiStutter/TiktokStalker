@@ -3,6 +3,9 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.16 - 2026-12-18
+- The top right now shows how much storage your downloads use, next to the free space
+
 ## 1.2.15 - 2026-12-17
 - Fixed accounts being reported as deleted or banned when TikTok only hides their profile from logged-out visitors
 

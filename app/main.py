@@ -124,7 +124,7 @@ def authed(request: Request) -> bool:
 def page(request: Request, name: str, **ctx) -> HTMLResponse:
     try:
         du = shutil.disk_usage(config.DOWNLOAD_DIR)
-        disk = f"{du.free / 1e9:.0f}G free"
+        disk = f"{stats.size(du.free)} free"
     except OSError:
         disk = "?"
     s = db.settings()
