@@ -3,6 +3,10 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.17 - 2026-12-21
+- No more error when a live ends (or hasn't quite started) just as recording begins - it checks whether it's over, and only reports a problem if it keeps happening
+- When a live can't be recorded, the error now gives the real reason instead of "ffmpeg exited with code 8"
+
 ## 1.2.16 - 2026-12-18
 - The top right now shows how much storage your downloads use, next to the free space
 

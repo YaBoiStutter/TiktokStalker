@@ -737,7 +737,7 @@ class Worker:
                     log.warning("[%s] live: can't record: %s", u, e)
                 self._live_failed(u, rec, f"live: {e}")
                 return
-            problem = ""
+            problem, tried = "", []
             for n, (how, cmd) in enumerate(plans):
                 if rec.stopping:
                     problem = ""
@@ -752,20 +752,37 @@ class Worker:
                 problem = errors[-1] if errors else f"exit {code}"
                 if time.time() - began > 20:  # connected but no video ever arrived: not a refusal
                     problem = errors[-1] if errors else "no video arrived from the stream"
+                    tried.append(problem)
                     for p in rec.stem.parent.glob(rec.stem.name + ".*"):
                         p.unlink(missing_ok=True)
                     break
+                tried.append(problem)
                 for p in rec.stem.parent.glob(rec.stem.name + ".*"):  # a few bytes from the failed try
                     p.unlink(missing_ok=True)
                 if n + 1 < len(plans) and not quiet:
                     log.info("[%s] live: %s didn't work (%s) - trying %s", u, how, problem[:120], plans[n + 1][0])
-            if problem:
-                if "403" in problem or "Forbidden" in problem:
+            # The stream isn't there at all: normal for a moment as a live starts, pauses or ends, because
+            # TikTok's "is live" flag lags behind. So see if it's over, and only complain if it carries on.
+            missing = bool(problem) and any("404 Not Found" in t for t in tried)
+            if missing and await self._live_over(rec, s["proxy"]):
+                log.info("[%s] live: it had already ended", u)
+                self.live_fail.pop(u, None)
+                if self.db.account(u):
+                    self.db.update_account(u, is_live=0, last_error=None, error_at=None)
+            elif missing and not quiet:
+                log.info("[%s] live: TikTok says they're live, but the stream isn't there (yet?) - trying again", u)
+                self.live_fail[u] = rec.room_id or ""
+            elif problem:
+                # The last try is yt-dlp, which only says that ffmpeg failed: go by the most telling one.
+                if missing:
+                    msg = ("TikTok says they're live, but the stream isn't there (404 Not Found). They may have "
+                           "paused or just ended it. Trying again about every half minute.")
+                elif any("403" in t or "Forbidden" in t for t in tried):
                     msg = ("TikTok's video server refused the stream (403 Forbidden). This happens with some "
                            "18+ lives: check the cookies in Settings are from an 18+ account that can watch "
-                           "this live. Retrying every few minutes.")
+                           "this live. Still trying.")
                 else:
-                    msg = f"the stream stopped straight away ({problem[:160]}). Retrying every few minutes."
+                    msg = f"the stream stopped straight away ({tried[0][:160]}). Still trying."
                 if not quiet:
                     log.warning("[%s] live: couldn't record: %s", u, msg)
                 self._live_failed(u, rec, f"live: {msg}")
@@ -792,6 +809,16 @@ class Worker:
                     nxt = _next(_f(s, "live_interval", 0.5))
                 self.db.update_account(u, next_live=nxt)
             self.poke()
+
+    async def _live_over(self, rec: Recording, proxy: str) -> bool:
+        """Has this broadcast ended? Asked a few seconds after its stream turned out to be missing."""
+        await asyncio.sleep(5)
+        try:
+            async with tiktok.new_session(proxy) as sess:
+                info = await tiktok.room_info(sess, rec.username)
+        except Exception:
+            return False  # couldn't tell: the next check will
+        return not info["is_live"] or info["room_id"] != rec.room_id
 
     def _live_failed(self, u: str, rec: Recording, error: str) -> None:
         """Remember we couldn't record this broadcast, and say why on the account and in the live box."""

@@ -203,7 +203,7 @@ def live_ctx() -> list[dict]:
             if u in worker.skip_rooms:
                 why = "Stopped by you"
             elif u in worker.live_fail:
-                why = (a["last_error"] or "Can't record").removeprefix("live: ")
+                why = (a["last_error"] or "Waiting for their stream...").removeprefix("live: ")
             else:
                 why = "Starting..."
             item.update(recording=False, why=why)
