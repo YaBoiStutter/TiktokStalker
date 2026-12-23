@@ -3,6 +3,11 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.19 - 2026-12-23
+- Fixed live checks failing for every account ("room info HTTP 403"): TikTok changed what it expects from the request
+- The Status box now says so if live checks stop working for everyone
+- When live checks fail they're tried again at least every 10 minutes, instead of waiting up to 6 hours
+
 ## 1.2.18 - 2026-12-23
 - When TikTok briefly fails to send someone's posts, it tries again a few minutes later and only shows an error if that fails too
 - Errors about posts are in plain English, without the account's long internal ID

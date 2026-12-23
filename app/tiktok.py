@@ -75,12 +75,25 @@ def new_session(proxy: str = "", login: bool = False) -> AsyncSession:
     return s
 
 
+# What TikTok's own website sends with every API call. Since 22 Dec 2026 the live lookup answers 403 without it.
+WEB_PARAMS = {
+    "aid": "1988", "app_language": "en", "app_name": "tiktok_web", "browser_language": "en-US",
+    "browser_name": "Mozilla", "browser_online": "true", "browser_platform": "Win32",
+    "browser_version": "5.0 (Windows)", "channel": "tiktok_web", "cookie_enabled": "true",
+    "device_id": str(random.randint(7250000000000000000, 7325099899999994577)),  # one per run, like a browser
+    "device_platform": "web_pc", "focus_state": "true", "from_page": "user", "history_len": "2",
+    "is_fullscreen": "false", "is_page_visible": "true", "os": "windows", "priority_region": "", "referer": "",
+    "region": "GB", "screen_height": "1080", "screen_width": "1920", "tz_name": "Europe/London",
+    "webcast_language": "en",
+}
+
+
 async def room_info(s: AsyncSession, username: str) -> dict:
     """One cheap call that gives user ids AND live status."""
     for attempt in range(2):
         r = await s.get(
             "https://www.tiktok.com/api-live/user/room/",
-            params={"aid": "1988", "sourceType": "54", "uniqueId": username},
+            params={**WEB_PARAMS, "sourceType": "54", "uniqueId": username},
         )
         # TikTok's bot protection now and then turns one of these away (403 / 429); a second go a
         # moment later nearly always works, so only report it if that fails too.

@@ -207,6 +207,7 @@ class Worker:
         self.skip_rooms: dict[str, str] = {}  # username -> live room the user manually stopped
         self.live_fail: dict[str, str] = {}  # username -> live room we couldn't record (log it once)
         self.avatar_tried: dict[str, float] = {}  # username -> last profile picture download attempt
+        self.live_problem: str | None = None  # why live checks are failing; None once any of them works
         self.live_meta: dict[str, dict] = {}  # username -> {"started", "viewers", "checked"} while live
         self.total_bytes: int | None = None  # whole downloads folder; None until the first count
         self.counted_at: float | None = None
@@ -389,6 +390,17 @@ class Worker:
         self.tasks.add(t)
         t.add_done_callback(self.tasks.discard)
 
+    def live_down(self) -> dict | None:
+        """If live checks have stopped working for everyone (not just an account or two): since when, and why."""
+        if not self.live_problem:
+            return None
+        last = [a["last_live"] or 0 for a in self.db.accounts() if a["enabled"] and a["do_lives"]]
+        if not last:
+            return None
+        since = max(last) or self.started
+        quiet = max(15, 3 * _f(self.db.settings(), "live_interval", 0.5)) * 60
+        return {"since": since, "why": self.live_problem} if time.time() - since > quiet else None
+
     def _tick(self) -> None:
         now = time.time()
         for a in self.db.accounts():
@@ -427,12 +439,17 @@ class Worker:
                     # Keep failing (typo'd username, banned account, blocked IP)? Back off: double the
                     # wait each time, up to 6 hours. One success resets it.
                     base = _f(self.db.settings(), BACKOFF_KEY[kind], 0.5)
-                    delay = min(base * 2 ** (n - 2), 360)
+                    # Live checks stay frequent (10 min): when TikTok turns everyone away for a while, waiting
+                    # hours after it recovers would miss lives. Only an account that's gone waits longer.
+                    longest = 10 if kind == "live" and not isinstance(e, tiktok.UserNotFound) else 360
+                    delay = max(base, min(base * 2 ** (n - 2), longest))
                     fields[f"next_{'live' if kind == 'live' else kind}"] = time.time() + delay * 60
                     log.warning("[%s] %s check failed %d times in a row, next try in %.0f min: %s",
                                 username, kind, n, delay, e)
                 else:
                     log.warning("[%s] %s check failed: %s", username, kind, e)
+                if kind == "live" and not isinstance(e, tiktok.UserNotFound):
+                    self.live_problem = str(e)[:200]
                 if self.db.account(username):
                     self.db.update_account(username, **fields)
             finally:
@@ -681,6 +698,7 @@ class Worker:
         # schedule first, so a failure still backs off
         self.db.update_account(username, next_live=_next(_f(s, "live_interval", 0.5)))
         info = await self._resolve(username)
+        self.live_problem = None
         failing = info["is_live"] and self.live_fail.get(username) == info["room_id"]
         self.db.update_account(username, last_live=time.time(), is_live=int(info["is_live"]),
                                **({} if failing else {"last_error": None}))

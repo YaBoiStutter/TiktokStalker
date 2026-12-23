@@ -219,6 +219,7 @@ def status_ctx() -> dict:
         "n_rec": len(worker.recordings),
         "total": sum(a["n_posts"] + a["n_stories"] + a["n_lives"] for a in accts),
         "total_bytes": worker.total_bytes,
+        "live_down": worker.live_down(),
         "busy_any": bool(worker.busy),
         "uptime": hms(time.time() - worker.started),
     }
