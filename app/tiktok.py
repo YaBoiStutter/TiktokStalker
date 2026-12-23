@@ -391,6 +391,24 @@ def ytdlp_env() -> dict:
 # Photo slideshows have no video: older yt-dlp says "No video formats found"; newer ones offer the
 # soundtrack only, which our video-only format filter (VIDEO_ONLY) rejects as "Requested format is
 # not available". Either way, the caller downloads the images itself.
+# yt-dlp failing to fetch the list of posts. TikTok does this for a moment now and then.
+_LIST_FAIL_RE = re.compile(r"Failed to parse JSON|Unable to download JSON metadata: *(.*)", re.S)
+
+
+def explain_ytdlp_error(line: str) -> tuple[str, bool]:
+    """yt-dlp's error line in plain words, and whether it's likely just a blip worth trying again."""
+    text = re.sub(r"^ERROR: *", "", line)
+    text = re.sub(r"^(?:\[[\w:]+\] *)?MS4wLjABAAAA[\w-]+: *", "", text)  # the account's long internal ID
+    text = re.split(r"; please report this issue| \(caused by ", text)[0].strip()
+    if m := _LIST_FAIL_RE.search(text):
+        if m.group(1) is None:
+            return "TikTok sent back a blank reply instead of their posts", True
+        if code := re.search(r"HTTP Error (\d+)", m.group(1)):
+            return f"TikTok wouldn't send their posts (HTTP {code.group(1)})", True
+        return f"couldn't reach TikTok for their posts ({m.group(1)[:120]})", True
+    return text or line, False
+
+
 NO_FORMATS_RE = re.compile(r"\[TikTok\] (\d+): (?:No video formats found|Requested format is not available)")
 VIDEO_ONLY = "b[vcodec!=none]/bv*+ba"
 

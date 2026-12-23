@@ -210,6 +210,7 @@ class Worker:
         self.live_meta: dict[str, dict] = {}  # username -> {"started", "viewers", "checked"} while live
         self.total_bytes: int | None = None  # whole downloads folder; None until the first count
         self.counted_at: float | None = None
+        self.post_blips: set[str] = set()  # accounts whose last posts check hit a passing TikTok failure
         self.fails: dict[tuple[str, str], int] = {}  # consecutive failures per (username, kind)
         self.profile_busy: set[str] = set()
         self.photo_retry: dict[str, float] = {}  # slideshow id -> last try at fetching its missing photos
@@ -1059,9 +1060,19 @@ class Worker:
         if not errors or total:
             fields["posts_initialized"] = 1
             fields["last_error"] = None
+        blip = False
         if errors and not total:
-            fields["last_error"] = ("posts: " + errors[-1])[:300]
-            fields["error_at"] = time.time()
+            why, blip = tiktok.explain_ytdlp_error(errors[-1])
+            if blip and not backfill and username not in self.post_blips:
+                # Usually fine a few minutes later: try again soon, and only complain if that fails too.
+                self.post_blips.add(username)
+                fields["next_posts"] = min(time.time() + 300, _next(_f(s, "posts_interval", 5)))
+                log.info("[%s] posts: %s - trying again in a few minutes", username, why)
+            else:
+                fields["last_error"] = f"posts: {why}"[:300]
+                fields["error_at"] = time.time()
+        if not blip:
+            self.post_blips.discard(username)
         self.db.update_account(username, **fields)
         if total:
             log.info("[%s] %d new post(s)", username, total)

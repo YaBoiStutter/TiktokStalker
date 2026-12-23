@@ -3,6 +3,11 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.18 - 2026-12-23
+- When TikTok briefly fails to send someone's posts, it tries again a few minutes later and only shows an error if that fails too
+- Errors about posts are in plain English, without the account's long internal ID
+- Error messages on the accounts list no longer get cut off before the useful part
+
 ## 1.2.17 - 2026-12-21
 - No more error when a live ends (or hasn't quite started) just as recording begins - it checks whether it's over, and only reports a problem if it keeps happening
 - When a live can't be recorded, the error now gives the real reason instead of "ffmpeg exited with code 8"
