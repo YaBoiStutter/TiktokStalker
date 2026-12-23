@@ -1,0 +1,4 @@
+<form method="get" action="/export/diagnostics.txt" class="diagf">
+  <select name="hours" aria-label="How much of the log to include">{% for h, label in diag_periods.items() %}<option value="{{ h }}">{{ label }}</option>{% endfor %}</select>
+  <button>Download report</button>
+</form>

@@ -3,6 +3,11 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.20 - 2026-12-23
+- Logs are kept for 7 days, one file per day
+- New "Download report" button in Settings and on the Logs tab: the last 24 hours, 3 days or 7 days of logs, how every account's checks are going, and a connection test, in one text file. Passwords and cookies are left out
+- The log has an hourly summary of how many checks worked and failed
+
 ## 1.2.19 - 2026-12-23
 - Fixed live checks failing for every account ("room info HTTP 403"): TikTok changed what it expects from the request
 - The Status box now says so if live checks stop working for everyone

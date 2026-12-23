@@ -207,6 +207,7 @@ class Worker:
         self.skip_rooms: dict[str, str] = {}  # username -> live room the user manually stopped
         self.live_fail: dict[str, str] = {}  # username -> live room we couldn't record (log it once)
         self.avatar_tried: dict[str, float] = {}  # username -> last profile picture download attempt
+        self.tally: dict[str, list[int]] = {}  # kind -> [checks that worked, failed] since the last summary
         self.live_problem: str | None = None  # why live checks are failing; None once any of them works
         self.live_meta: dict[str, dict] = {}  # username -> {"started", "viewers", "checked"} while live
         self.total_bytes: int | None = None  # whole downloads folder; None until the first count
@@ -280,6 +281,7 @@ class Worker:
         self._spawn(self._ytdlp_updater())
         self._spawn(self.updates.loop())
         self._spawn(self._profile_loop())
+        self._spawn(self._summary_loop())
         await self._cleanup_leftovers()  # before the first check, so no live download gets touched
         self._spawn(self._size_counter())
         self._spawn(media.sweep(self.db))  # codec details for older files, slowly in the background
@@ -390,6 +392,19 @@ class Worker:
         self.tasks.add(t)
         t.add_done_callback(self.tasks.discard)
 
+    def tally_text(self) -> str:
+        return ", ".join(f"{k} {ok} ok" + (f" / {bad} FAILED" if bad else "")
+                         for k, (ok, bad) in sorted(self.tally.items()))
+
+    async def _summary_loop(self) -> None:
+        """An hourly line in the log saying how the checks are going, so an outage shows up there too."""
+        while True:
+            await asyncio.sleep(3600)
+            bad = any(b > ok for ok, b in self.tally.values())
+            log.log(logging.WARNING if bad else logging.INFO, "last hour's checks: %s; recording %d",
+                    self.tally_text() or "none", len(self.recordings))
+            self.tally.clear()
+
     def live_down(self) -> dict | None:
         """If live checks have stopped working for everyone (not just an account or two): since when, and why."""
         if not self.live_problem:
@@ -423,13 +438,15 @@ class Worker:
 
         async def wrapper():
             try:
-                await fn(username)
+                ok = await fn(username) is not False  # posts report a failure rather than raising it
+                self.tally.setdefault(kind, [0, 0])[0 if ok else 1] += 1
                 self.fails.pop(key, None)
             except asyncio.CancelledError:
                 raise
             except Renamed:
                 self.fails.pop(key, None)
             except Exception as e:
+                self.tally.setdefault(kind, [0, 0])[1] += 1
                 n = self.fails[key] = self.fails.get(key, 0) + 1
                 # Live checks run every half minute: one failed check is just a blip, so the account
                 # only shows an error once they fail twice in a row.
@@ -1001,7 +1018,7 @@ class Worker:
             log.warning("remux failed for %s (kept original): %s", src.name, err.decode()[-300:])
 
     # -- posts -------------------------------------------------------------
-    async def _check_posts(self, username: str, backfill: bool = False) -> None:
+    async def _check_posts(self, username: str, backfill: bool = False) -> bool | None:
         s = self.db.settings()
         self.db.update_account(username, next_posts=_next(_f(s, "posts_interval", 5)))
         check_disk(s)
@@ -1096,6 +1113,7 @@ class Worker:
             log.info("[%s] %d new post(s)", username, total)
         if total or repaired:
             await self._measure(username)
+        return not errors or bool(total)
 
     @staticmethod
     def _merge_archive(extra: Path) -> None:

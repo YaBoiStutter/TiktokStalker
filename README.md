@@ -37,7 +37,7 @@ docker compose up -d --build
 - **Private accounts and 18+ lives** need cookies from a logged-in browser (a burner account that follows them). Paste them in Settings. Everything else is still fetched logged out.
 - **Region blocks or a blocked IP:** set a proxy in Settings.
 - **Stopping a live** skips the rest of that broadcast. Their next live still records.
-- **Something not working?** Check the Logs tab first. It's usually TikTok changing something, and a yt-dlp update fixes it.
+- **Something not working?** Check the Logs tab first. It's usually TikTok changing something, and an update fixes it. **Settings > Troubleshooting** downloads a report with the last 24 hours (or up to 7 days) of logs, each account's state and a connection test. Passwords and cookies are left out, but it lists the accounts you watch.
 - **Disk space:** downloads pause automatically when free space drops below 5 GB. You can change this in Settings.
 - **Moving to another server:** Settings → Backup downloads your account list or a full backup with restore instructions inside.
 - **Keep it on your home network.** The web UI is plain HTTP with one password, made for a LAN. Don't port-forward it to the internet. For access away from home, use a VPN such as Tailscale or WireGuard, or put it behind a reverse proxy with HTTPS. Always set your own `ADMIN_PASSWORD`: the app refuses the example `change-me` and makes up a random one instead, printed in the container log.

@@ -1,9 +1,10 @@
 {% extends "base.html" %}
 {% block body %}
 <h2>Log (newest first) &nbsp;<a href="/logs" style="color:#fff;font-weight:normal">refresh</a></h2>
-<form method="post" action="/logs/clear" class="logtools" onsubmit="return confirm('Clear all logs?')">
-  <span class="help">Logs are capped at about 2 MB and old lines roll off on their own.</span>
-  <button>Clear logs</button>
-</form>
+<div class="logtools">
+  <span class="help">The newest 600 lines. The last 7 days are kept - download a report to see further back.</span>
+  {% include "_diag.html" %}
+  <form method="post" action="/logs/clear" onsubmit="return confirm('Clear all logs? That includes the last 7 days on disk.')"><button>Clear logs</button></form>
+</div>
 <div class="logs">{% for t, lvl, msg in lines %}<div class="{{ lvl }}"><span class="t">{{ t }}</span> {{ msg }}</div>{% else %}<span class="grey">Nothing logged yet.</span>{% endfor %}</div>
 {% endblock %}

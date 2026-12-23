@@ -23,7 +23,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
-from . import appearance, config, holidays, logbuf, media, stats, tiktok, updates
+from . import appearance, config, diagnose, holidays, logbuf, media, stats, tiktok, updates
 from .db import DB
 from .tiktok import normalize_username
 from .worker import Worker, avatar_path, live_quality, post_limit, scan_user
@@ -622,7 +622,7 @@ async def avatar(request: Request):
 @route("/settings")
 async def settings_form(request: Request):
     cookies = config.COOKIES_PATH.read_text() if config.COOKIES_PATH.exists() else ""
-    return page(request, "settings.html", s=db.settings(), has_cookies=bool(cookies.strip()),
+    return page(request, "settings.html", s=db.settings(), diag_periods=diagnose.PERIODS, has_cookies=bool(cookies.strip()),
                 qualities=tiktok.LIVE_QUALITIES,
                 ap=appearance.values(db.settings()), ap_accents=appearance.ACCENTS, ap_modes=appearance.BG_MODES,
                 ap_widths=appearance.WIDTHS, ap_cards=appearance.CARDS,
@@ -707,6 +707,14 @@ async def export_backup(request: Request):
         z.writestr("RESTORE.txt", RESTORE_TXT.format(when=time.strftime("%Y-%m-%d %H:%M")))
     log.info("backup exported%s", " (with cookies)" if request.query_params.get("cookies") else "")
     return _download(buf.getvalue(), f"tiktokstalker-backup-{stamp}.zip", "application/zip")
+
+
+@route("/export/diagnostics.txt")
+async def export_diagnostics(request: Request):
+    hours = request.query_params.get("hours")
+    text = await diagnose.report(db, worker, int(hours) if hours in diagnose.PERIODS else 24)
+    return _download(text.encode(), f"tiktokstalker-report-{time.strftime('%Y%m%d-%H%M')}.txt",
+                     "text/plain; charset=utf-8")
 
 
 # ------------------------------------------------------ account page ----
@@ -1137,7 +1145,7 @@ async def stats_page(request: Request):
 
 @route("/logs")
 async def logs(request: Request):
-    return page(request, "logs.html", lines=logbuf.recent(600))
+    return page(request, "logs.html", lines=logbuf.recent(600), diag_periods=diagnose.PERIODS)
 
 
 @route("/logs/clear", "POST")
