@@ -12,6 +12,7 @@ from http.cookiejar import MozillaCookieJar
 from pathlib import Path
 
 from curl_cffi.requests import AsyncSession
+from curl_cffi.requests.errors import RequestsError
 
 from . import config
 
@@ -26,6 +27,15 @@ class TikTokError(Exception):
 
 class UserNotFound(TikTokError):
     pass
+
+
+class Refused(TikTokError):
+    """TikTok turned the request away or sent rubbish: about its mood (or ours), not about the account."""
+
+
+def is_outage(e: Exception) -> bool:
+    """Would asking about any other account have failed the same way just now?"""
+    return isinstance(e, (Refused, RequestsError))
 
 
 class LoginRequired(TikTokError):
@@ -101,18 +111,18 @@ async def room_info(s: AsyncSession, username: str) -> dict:
             break
         await asyncio.sleep(random.uniform(2, 5))
     if r.status_code != 200:
-        raise TikTokError(f"room info HTTP {r.status_code}")
+        raise Refused(f"room info HTTP {r.status_code}")
     try:
         d = r.json()
     except Exception:
-        raise TikTokError("room info: non-JSON response (blocked / rate-limited?)")
+        raise Refused("room info: non-JSON response (blocked / rate-limited?)")
     data = d.get("data") or {}
     user = data.get("user") or {}
     if d.get("message") == "user_not_found":
         # Also returned for real accounts that have never gone live - callers fall back to user_detail().
         raise UserNotFound("no live room")
     if d.get("statusCode", 0) != 0 or not user.get("id"):
-        raise TikTokError(f"room info: {d.get('message') or d.get('statusCode')}")
+        raise Refused(f"room info: {d.get('message') or d.get('statusCode')}")
     room = data.get("liveRoom") or {}
     status = room.get("status") or user.get("status")
     started = room.get("startTime")
@@ -413,6 +423,9 @@ def explain_ytdlp_error(line: str) -> tuple[str, bool]:
     text = re.sub(r"^ERROR: *", "", line)
     text = re.sub(r"^(?:\[[\w:]+\] *)?MS4wLjABAAAA[\w-]+: *", "", text)  # the account's long internal ID
     text = re.split(r"; please report this issue| \(caused by ", text)[0].strip()
+    if re.search(r"account is (?:likely either )?private", text, re.I):
+        return ("this account is private - the cookies in Settings need to be from a TikTok account "
+                "that follows them"), False
     if m := _LIST_FAIL_RE.search(text):
         if m.group(1) is None:
             return "TikTok sent back a blank reply instead of their posts", True
@@ -422,6 +435,7 @@ def explain_ytdlp_error(line: str) -> tuple[str, bool]:
     return text or line, False
 
 
+NO_POSTS_RE = re.compile(r"account does not have any videos posted")  # an empty profile, not a failure
 NO_FORMATS_RE = re.compile(r"\[TikTok\] (\d+): (?:No video formats found|Requested format is not available)")
 VIDEO_ONLY = "b[vcodec!=none]/bv*+ba"
 
@@ -460,14 +474,14 @@ async def run_ytdlp(args: list[str], tag: str, proxy: str = "", raw: bool = Fals
     saved, errors = [], []
     root = str(config.DOWNLOAD_DIR.resolve())
     assert proc.stdout
-    async for raw in proc.stdout:
-        line = raw.decode(errors="replace").rstrip()
+    async for chunk in proc.stdout:
+        line = chunk.decode(errors="replace").rstrip()
         if not line:
             continue
         if line.startswith("ERROR"):
             errors.append(line)
-            if not raw and not NO_FORMATS_RE.search(line):  # caller handles photo posts / raw errors
-                log.warning("[%s] %s", tag, line[:300])
+            if not raw and not (NO_FORMATS_RE.search(line) or NO_POSTS_RE.search(line)):  # caller handles photo posts / raw errors
+                log.warning("[%s] yt-dlp: %s", tag, explain_ytdlp_error(line)[0][:300])
         elif line.startswith("WARNING"):
             log.debug("[%s] %s", tag, line)
         elif line.startswith("META\t"):

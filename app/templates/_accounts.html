@@ -75,6 +75,7 @@
         {% if a.nickname %}<div class="grey small">{{ a.nickname }}</div>{% endif %}
         {% if a.renamed_from and a.renamed_at and now - a.renamed_at < 14 * 86400 %}<div class="renamed small" title="Changed their username {{ a.renamed_at|ago }} - followed automatically, and their folder moved with them">was @{{ a.renamed_from }}</div>{% endif %}
         {% if a.needs_login %}<div class="grey small" title="Private account: its posts and stories are fetched with your cookies">private · uses login</div>{% endif %}
+        {% if a.username in missed %}{% set m = missed[a.username] %}<div class="missed small"><a href="/u/{{ a.username }}?kind=lives" title="{{ m.why or 'They went live but it was never recorded' }}">missed {{ 'a live' if m.n == 1 else m.n ~ ' lives, latest' }} {{ m.started|clock }}</a>&nbsp;<form method="post" action="/accounts/{{ a.username }}/missed/hide"><button title="Hide this" aria-label="Hide the missed live notice for @{{ a.username }}">&times;</button></form></div>{% endif %}
         {% if a.last_error %}<div class="err" title="{{ a.last_error }}">Error: {{ a.last_error|truncate(220) }} ({{ a.error_at|ago }})</div>{% endif %}
         </div>
       </div></td>

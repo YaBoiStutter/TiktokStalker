@@ -137,7 +137,15 @@
     {% for n in names %}<tr class="{{ 'cur' if n.current }}"><td class="nv">{{ n.value or '(empty)' }}</td><td class="grey">{{ n.when }} &middot; {{ n.span|safe }}</td></tr>{% endfor %}
   </table>
   {% endif %}
-  {% elif not items %}
+  {% else %}
+  {% if missed %}
+  <details class="missedlog"><summary>Missed lives <span class="grey">&middot; {{ missed|length }}</span></summary>
+  <table class="namelog">
+    {% for m in missed %}<tr><td class="nv">{{ m.started|clock }}</td><td class="grey">{{ m.why or 'reason not known' }}</td></tr>{% endfor %}
+  </table>
+  <span class="help">Lives TikTok says they started that weren't recorded, from the last 90 days. A few may only be them opening the live screen without going live.</span></details>
+  {% endif %}
+  {% if not items %}
   <p class="grey empty-grid">No {{ kind }} saved{% if kind == 'stories' %} - stories are saved as they're posted, and vanish from TikTok after 24 hours{% elif kind == 'lives' %} - lives are recorded while they happen{% endif %}.</p>
   {% else %}
   <div class="mgrid" id="mgrid">
@@ -145,6 +153,7 @@
   </div>
   <div id="more" class="more"{% if next_offset is none %} hidden{% endif %}><span class="spin" aria-hidden="true"></span> Loading more&hellip;</div>
   <p id="theend" class="theend grey"{% if next_offset is not none %} hidden{% endif %}>That's everything &middot; <span data-count="{{ kind }}">{{ counts[kind] }}</span> {{ kind if counts[kind] != 1 else kind[:-1] if kind != 'stories' else 'story' }}</p>
+  {% endif %}
   {% endif %}
 </div>
 

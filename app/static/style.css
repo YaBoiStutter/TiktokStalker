@@ -684,3 +684,16 @@ table.grid tr.pinned > td { background: #fffae3; }
 /* stacked rows on phones: tint the whole card, not just the cells */
 table.grid tbody tr:nth-child(even) { background: #f6f6fa; }
 table.grid tbody tr.pinned { background: #fffae3; }
+
+/* lives that weren't recorded */
+.missed { margin-top: 2px; }
+.missed a { color: #a05a00; }
+.missed form { display: inline; margin: 0; }
+.missed button { padding: 0 3px; border: 0; background: none; color: #888; font-size: 13px; line-height: 1; }
+.missed button:hover { color: #c00; }
+.missedlog { margin: 2px 4px 10px; font-size: 12px; }
+.missedlog summary { cursor: pointer; font-weight: bold; color: var(--accent); }
+.missedlog summary .grey { font-weight: normal; }
+.missedlog table { margin: 6px 0 0 14px; width: auto; }
+.missedlog .nv { white-space: nowrap; vertical-align: top; }
+.missedlog .help { margin-left: 14px; }

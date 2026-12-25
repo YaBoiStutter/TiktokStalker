@@ -3,6 +3,12 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.21 - 2026-12-25
+- Missed lives: if someone was live and it wasn't recorded, their account says when, and why if it's known. Their Lives tab keeps a list
+- TikTok regularly refuses every live check for a minute or so. The app now waits it out and checks everyone as soon as it answers, instead of each account waiting up to 10 minutes
+- Errors fetching posts now show in the log and stay on the account until they're fixed (a working live check used to wipe them)
+- Private accounts your cookies can't see say so, and accounts with no posts are no longer counted as failing
+
 ## 1.2.20 - 2026-12-23
 - Logs are kept for 7 days, one file per day
 - New "Download report" button in Settings and on the Logs tab: the last 24 hours, 3 days or 7 days of logs, how every account's checks are going, and a connection test, in one text file. Passwords and cookies are left out

@@ -45,7 +45,18 @@ CREATE TABLE IF NOT EXISTS accounts (
     renamed_at    REAL,
     live_quality  TEXT,
     pinned        INTEGER NOT NULL DEFAULT 0,
-    category      TEXT
+    category      TEXT,
+    last_room     TEXT,
+    lives_from    REAL
+);
+CREATE TABLE IF NOT EXISTS missed_lives (
+    username TEXT NOT NULL,
+    room     TEXT NOT NULL,
+    started  REAL NOT NULL,
+    noticed  REAL NOT NULL,
+    why      TEXT,
+    hidden   INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (username, room)
 );
 CREATE TABLE IF NOT EXISTS profile_history (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -133,7 +144,7 @@ ACCOUNT_FIELDS = {
     "next_stories", "next_live", "is_live", "n_posts", "n_stories", "n_lives",
     "last_error", "error_at", "needs_login", "bytes", "post_limit",
     "bio", "bio_link", "followers", "following", "hearts", "videos", "profile_checked",
-    "renamed_from", "renamed_at", "live_quality", "pinned", "category",
+    "renamed_from", "renamed_at", "live_quality", "pinned", "category", "last_room", "lives_from",
 }
 
 
@@ -264,7 +275,7 @@ class DB:
                 c.execute("DELETE FROM accounts WHERE username = ?", (old,))
             else:
                 c.execute("UPDATE accounts SET username = ? WHERE username = ?", (new, old))
-            for t in ("seen", "captions"):
+            for t in ("seen", "captions", "missed_lives"):
                 c.execute(f"UPDATE OR IGNORE {t} SET username = ? WHERE username = ?", (new, old))
                 c.execute(f"DELETE FROM {t} WHERE username = ?", (old,))
             c.execute("UPDATE profile_history SET username = ? WHERE username = ?", (new, old))
@@ -299,6 +310,29 @@ class DB:
     def delete_account(self, username: str) -> None:
         self.conn.execute("DELETE FROM accounts WHERE username = ?", (username,))
         self.conn.execute("DELETE FROM seen WHERE username = ?", (username,))
+        self.conn.execute("DELETE FROM missed_lives WHERE username = ?", (username,))
+
+    # ---- lives that happened but weren't recorded ----
+    def add_missed(self, username: str, room: str, started: float, why: str) -> None:
+        self.conn.execute("INSERT OR IGNORE INTO missed_lives (username, room, started, noticed, why) "
+                          "VALUES (?, ?, ?, ?, ?)", (username, room, started, time.time(), why))
+
+    def missed(self, username: str | None = None, days: float = 90, hidden: bool = True) -> list[dict]:
+        """Newest first. With hidden=False, not the ones the user has dismissed from the accounts list."""
+        q, args = "SELECT * FROM missed_lives WHERE started > ?", [time.time() - days * 86400]
+        if username is not None:
+            q, args = q + " AND username = ?", [*args, username]
+        if not hidden:
+            q += " AND hidden = 0"
+        return [dict(r) for r in self.conn.execute(q + " ORDER BY started DESC", args)]
+
+    def hide_missed(self, username: str) -> None:
+        self.conn.execute("UPDATE missed_lives SET hidden = 1 WHERE username = ?", (username,))
+
+    def last_recorded(self, username: str) -> float:
+        """When the newest saved live finished (0 if there are none)."""
+        r = self.conn.execute("SELECT MAX(mtime) m FROM files WHERE username = ? AND kind = 'lives'", (username,))
+        return r.fetchone()["m"] or 0
 
     # ---- file index (feeds sizes and the Stats page) ----
     def replace_files(self, rows: list[tuple], username: str | None = None) -> None:

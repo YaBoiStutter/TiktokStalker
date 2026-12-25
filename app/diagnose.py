@@ -157,6 +157,11 @@ async def report(db, worker, hours: int) -> str:
         out.append(f"  couldn't record @{u} (room {room})")
     for u, room in worker.skip_rooms.items():
         out.append(f"  stopped by you: @{u} (room {room})")
+    if worker.refused_since:
+        out.append(f"  being turned away right now, for {_span(now - worker.refused_since)}")
+    for m in db.missed(days=7):
+        out.append(f"  missed @{m['username']} {time.strftime('%Y-%m-%d %H:%M', time.localtime(m['started']))}: "
+                   f"{m['why'] or 'reason not known'}")
     out.append("Checks since the last hourly summary: " + (worker.tally_text() or "none yet"))
 
     accts = db.accounts()

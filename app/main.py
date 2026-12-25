@@ -110,6 +110,7 @@ templates.env.filters["hms"] = hms
 templates.env.filters["duration"] = duration
 templates.env.filters["resolution"] = resolution
 templates.env.filters["day"] = day
+templates.env.filters["clock"] = lambda ts: time.strftime("%a %-d %b, %H:%M", time.localtime(ts))
 templates.env.filters["num"] = lambda n: "?" if n is None else f"{int(n):,}"
 templates.env.filters["stamp"] = stamp
 # Changes whenever style.css does, so browsers never keep an old copy after an update.
@@ -441,7 +442,7 @@ def accounts_ctx(request: Request) -> dict:
     return {"accounts": accts, "recordings": recs, "busy": busy, "skipped": set(worker.skip_rooms),
             "sort": sort, "sort_rev": rev, "sorts": SORTS,
             "sort_dir": next(_FLIP[n] if rev else n for k, _, _, n in SORTS if k == sort),
-            "avatars": avatars, "page": page_no, "pages": pages, "n_accounts": total, "n_all": n_all,
+            "avatars": avatars, "missed": missed_ctx(), "page": page_no, "pages": pages, "n_accounts": total, "n_all": n_all,
             "cat": cat, "cats": cats, "filters": filters, "in_category": cat in cats,
             "cat_q": urlencode({"cat": cat}) + "&" if cat else "",
             "first": (page_no - 1) * per + 1, "last": (page_no - 1) * per + len(accts)}
@@ -481,6 +482,20 @@ async def sort_accounts(request: Request):
         db.set_setting("acct_sort_rev", "1" if form.get("rev") == "1" else "0")
     cat = (parse_qs(urlparse(request.headers.get("referer") or "").query).get("cat") or [""])[0]
     return back("/" + ("?" + urlencode({"cat": cat}) if cat else ""))  # first page of the new order
+
+
+def missed_ctx() -> dict[str, dict]:
+    """The last week's missed lives for the accounts list, unless dismissed: username -> latest, and how many."""
+    out: dict[str, dict] = {}
+    for m in db.missed(days=7, hidden=False):
+        out.setdefault(m["username"], {**m, "n": 0})["n"] += 1
+    return out
+
+
+@route("/accounts/{username}/missed/hide", "POST")
+async def hide_missed(request: Request):
+    db.hide_missed(request.path_params["username"])
+    return home(request)
 
 
 @route("/accounts/{username}/category", "POST")
@@ -554,6 +569,8 @@ async def toggle(request: Request):
     a = db.account(username)
     if a and field in TOGGLES:
         db.update_account(username, **{field: 0 if a[field] else 1})
+        if field in ("enabled", "do_lives") and not a[field]:
+            db.update_account(username, lives_from=time.time())  # lives from while it was off weren't "missed"
         if field in ("enabled", "do_lives") and a[field]:
             await worker.stop_recording(username)
         worker.poke()
@@ -850,6 +867,7 @@ async def user_page(request: Request):
     return page(request, "user.html", username=username, a=a, kind=kind, kinds=KINDS, items=shown,
                 offset=0, next_offset=nxt, play=play, has_avatar=has_avatar,
                 limit=post_limit(a, s) if a else None, default_limit=post_limit({}, s),
+                missed=db.missed(username) if kind == "lives" else [],
                 cats=db.categories(), qualities=tiktok.LIVE_QUALITIES,
                 default_quality=dict(tiktok.LIVE_QUALITIES)[live_quality({}, s)],
                 msg=request.query_params.get("msg"), bios=bios, names=names, handles=handles,

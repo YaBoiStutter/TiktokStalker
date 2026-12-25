@@ -208,6 +208,12 @@ class Worker:
         self.live_fail: dict[str, str] = {}  # username -> live room we couldn't record (log it once)
         self.avatar_tried: dict[str, float] = {}  # username -> last profile picture download attempt
         self.tally: dict[str, list[int]] = {}  # kind -> [checks that worked, failed] since the last summary
+        # TikTok refuses every live check for a minute or three at a time. Meanwhile one account at a time is
+        # tried, and as soon as one gets through everybody who's waiting is checked.
+        self.refused_since: float | None = None
+        self.next_probe = 0.0
+        self.refusal_logged = False
+        self.live_why: dict[str, tuple[str, str]] = {}  # username -> (live room, why it couldn't be recorded)
         self.live_problem: str | None = None  # why live checks are failing; None once any of them works
         self.live_meta: dict[str, dict] = {}  # username -> {"started", "viewers", "checked"} while live
         self.total_bytes: int | None = None  # whole downloads folder; None until the first count
@@ -416,19 +422,49 @@ class Worker:
         quiet = max(15, 3 * _f(self.db.settings(), "live_interval", 0.5)) * 60
         return {"since": since, "why": self.live_problem} if time.time() - since > quiet else None
 
-    def _tick(self) -> None:
+    def _start_live_checks(self, due: list[tuple[float, str]], watched: int) -> None:
+        def start(u: str) -> None:
+            # While recording, only refresh the viewer count etc. for the "Currently LIVE" box.
+            self._job(u, "live", self._refresh_live_meta if u in self.recordings else self._check_live)
+        due.sort()  # longest overdue first
+        if self.refused_since is None:
+            for _, u in due[:max(12, watched // 3)]:  # after a refusal everyone's due: spread them out a little
+                start(u)
+        elif due and time.time() >= self.next_probe and not any(kind == "live" for _, kind in self.busy):
+            start(due[0][1])
+
+    def _live_refused(self, e: Exception) -> None:
         now = time.time()
+        if self.refused_since is None:
+            self.refused_since = now
+        so_far = now - self.refused_since
+        self.next_probe = now + (15 if so_far < 300 else 30 if so_far < 1800 else 60)
+        if so_far >= 300 and not self.refusal_logged:
+            self.refusal_logged = True
+            log.warning("live checks have been failing for everyone for 5 minutes (%s) - trying until they work", e)
+
+    def _live_answered(self) -> None:
+        self.live_problem = None
+        if self.refused_since is not None:
+            secs = int(time.time() - self.refused_since)
+            log.info("live checks were turned away for %dm%02ds - working again", secs // 60, secs % 60)
+            self.refused_since, self.refusal_logged = None, False
+            self.poke()
+
+    def _tick(self) -> None:
+        now, due, watched = time.time(), [], 0
         for a in self.db.accounts():
             if not a["enabled"] or a["username"] in self.renaming:
                 continue
             u = a["username"]
-            if a["do_lives"] and a["next_live"] <= now:
-                # While recording, only refresh the viewer count etc. for the "Currently LIVE" box.
-                self._job(u, "live", self._refresh_live_meta if u in self.recordings else self._check_live)
+            watched += 1
+            if a["do_lives"] and a["next_live"] <= now and (u, "live") not in self.busy:
+                due.append((a["next_live"], u))
             if a["do_posts"] and a["next_posts"] <= now:
                 self._job(u, "posts", self._check_posts)
             if a["do_stories"] and a["next_stories"] <= now:
                 self._job(u, "stories", self._check_stories)
+        self._start_live_checks(due, watched)
 
     def _job(self, username: str, kind: str, fn) -> None:
         key = (username, kind)
@@ -441,6 +477,8 @@ class Worker:
                 ok = await fn(username) is not False  # posts report a failure rather than raising it
                 self.tally.setdefault(kind, [0, 0])[0 if ok else 1] += 1
                 self.fails.pop(key, None)
+                if kind == "live":
+                    self._live_answered()
             except asyncio.CancelledError:
                 raise
             except Renamed:
@@ -448,6 +486,13 @@ class Worker:
             except Exception as e:
                 self.tally.setdefault(kind, [0, 0])[1] += 1
                 n = self.fails[key] = self.fails.get(key, 0) + 1
+                if kind == "live" and tiktok.is_outage(e):
+                    self.live_problem = str(e)[:200]
+                    self._live_refused(e)
+                    if n < 6:  # not this account's fault: first in line again once TikTok answers anybody
+                        if self.db.account(username):
+                            self.db.update_account(username, next_live=time.time())
+                        return
                 # Live checks run every half minute: one failed check is just a blip, so the account
                 # only shows an error once they fail twice in a row.
                 fields = {"last_error": f"{kind}: {e}"[:300], "error_at": time.time()} \
@@ -465,8 +510,6 @@ class Worker:
                                 username, kind, n, delay, e)
                 else:
                     log.warning("[%s] %s check failed: %s", username, kind, e)
-                if kind == "live" and not isinstance(e, tiktok.UserNotFound):
-                    self.live_problem = str(e)[:200]
                 if self.db.account(username):
                     self.db.update_account(username, **fields)
             finally:
@@ -690,7 +733,7 @@ class Worker:
             self.db.record_profile(new, "username", new, now)
             self.db.update_account(new, renamed_from=old, renamed_at=now, last_error=None, error_at=None,
                                    profile_checked=0, next_live=0, next_posts=0, next_stories=0)
-            for d in (self.skip_rooms, self.live_fail, self.avatar_tried, self.live_meta, self.rename_probe):
+            for d in (self.skip_rooms, self.live_fail, self.live_why, self.avatar_tried, self.live_meta, self.rename_probe):
                 d.pop(old, None)
             self.had_room.discard(old)
             for k in [k for k in self.fails if k[0] == old]:
@@ -714,11 +757,16 @@ class Worker:
         s = self.db.settings()
         # schedule first, so a failure still backs off
         self.db.update_account(username, next_live=_next(_f(s, "live_interval", 0.5)))
+        before = self.db.account(username) or {}
         info = await self._resolve(username)
-        self.live_problem = None
+        if not info["is_live"]:
+            self._note_missed(username, before, info["room_id"])
         failing = info["is_live"] and self.live_fail.get(username) == info["room_id"]
+        a = self.db.account(username)
+        # Clears live and "can't find them" errors; posts and stories clear their own.
+        stays = failing or not a or (a["last_error"] or "").startswith(("posts:", "stories:"))
         self.db.update_account(username, last_live=time.time(), is_live=int(info["is_live"]),
-                               **({} if failing else {"last_error": None}))
+                               **({} if stays else {"last_error": None}))
         if info["is_live"]:
             self._set_live_meta(username, info)
         else:
@@ -737,6 +785,34 @@ class Worker:
                             room_id=info["room_id"])
             self.recordings[username] = rec
             self._spawn(self._record(rec))
+
+    def _note_missed(self, username: str, before: dict, room) -> None:
+        """They're not live. TikTok still gives the ID of their latest live, which has its start time in it:
+        if that's one we never recorded, say so."""
+        room = str(room or "")
+        if not room.isdigit() or room == before.get("last_room") or username in self.recordings:
+            return
+        self.db.update_account(username, last_room=room)
+        now, started = time.time(), int(room) >> 32
+        if self.skip_rooms.get(username) == room:
+            return  # stopped by the user
+        if not now - 7 * 86400 < started < now \
+                or started < max(before.get("added_at") or 0, before.get("lives_from") or 0) \
+                or started <= self.db.last_recorded(username):
+            return
+        failed_room, why = self.live_why.pop(username, ("", ""))
+        last = before.get("last_live") or 0
+        if failed_room != room:
+            why = ""
+            if last and now - last > max(600, 180 * _f(self.db.settings(), "live_interval", 0.5)):
+                def clock(t):
+                    return time.strftime("%H:%M on %-d %b", time.localtime(t))
+                why = f"no live check got through between {clock(last)} and {clock(now)}"
+            elif before.get("last_room"):  # (unknown for lives from before this was kept track of)
+                why = "it was over before the next check"
+        self.db.add_missed(username, room, started, why)
+        log.warning("[%s] missed a live that started %s%s", username,
+                    time.strftime("%Y-%m-%d %H:%M", time.localtime(started)), f": {why}" if why else "")
 
     async def _refresh_live_meta(self, username: str) -> None:
         s = self.db.settings()
@@ -802,6 +878,7 @@ class Worker:
             missing = bool(problem) and any("404 Not Found" in t for t in tried)
             if missing and await self._live_over(rec, s["proxy"]):
                 log.info("[%s] live: it had already ended", u)
+                self.live_why[u] = (rec.room_id or "", "it ended just as recording started")
                 self.live_fail.pop(u, None)
                 if self.db.account(u):
                     self.db.update_account(u, is_live=0, last_error=None, error_at=None)
@@ -832,6 +909,8 @@ class Worker:
                 kept += 1
                 await self._finalise(p, s["remux_lives"] == "1")
             if kept:
+                if rec.room_id and self.db.account(u):
+                    self.db.update_account(u, last_room=str(rec.room_id))  # got (some of) this one
                 self.db.bump(u, "n_lives", kept)
                 await self._measure(u)
         finally:
@@ -859,6 +938,7 @@ class Worker:
     def _live_failed(self, u: str, rec: Recording, error: str) -> None:
         """Remember we couldn't record this broadcast, and say why on the account and in the live box."""
         self.live_fail[u] = rec.room_id or ""
+        self.live_why[u] = (rec.room_id or "", error.removeprefix("live: "))
         if self.db.account(u):
             self.db.update_account(u, last_error=error[:300], error_at=time.time())
 
@@ -1087,14 +1167,16 @@ class Worker:
                 await self._archive_only(target, limit + 1, window, username, s["proxy"], login)
         for item_id, m in meta.items():
             self.db.save_caption(username, "posts", item_id, m)
-        errors = [e for e in errors if not tiktok.NO_FORMATS_RE.search(e)]
+        errors = [e for e in errors if not (tiktok.NO_FORMATS_RE.search(e) or tiktok.NO_POSTS_RE.search(e))]
         total = len(saved) + n_photos
         if total:
             self.db.bump(username, "n_posts", total)
         fields = {"last_posts": time.time()}
         if not errors or total:
             fields["posts_initialized"] = 1
-            fields["last_error"] = None
+            now = self.db.account(username) or {}
+            if not (now.get("last_error") or "").startswith(("stories:", "live:") if now.get("do_lives") else "stories:"):
+                fields["last_error"] = None
         blip = False
         if errors and not total:
             why, blip = tiktok.explain_ytdlp_error(errors[-1])
@@ -1223,7 +1305,9 @@ class Worker:
             self.db.bump(username, "n_stories", new)
             log.info("[%s] %d new story item(s)", username, new)
             await self._measure(username)
-        self.db.update_account(username, last_stories=time.time())
+        a = self.db.account(username)
+        self.db.update_account(username, last_stories=time.time(), **(
+            {"last_error": None} if a and (a["last_error"] or "").startswith("stories:") else {}))
 
     async def _save_story(self, sess, username: str, it: dict, stem: Path, proxy: str,
                           login: bool = False) -> None:
