@@ -23,7 +23,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
-from . import appearance, config, diagnose, holidays, logbuf, media, stats, tiktok, updates
+from . import appearance, config, diagnose, holidays, logbuf, media, stats, tiktok, updates, watch
 from .db import DB
 from .tiktok import normalize_username
 from .worker import Worker, avatar_path, live_quality, post_limit, scan_user
@@ -466,6 +466,29 @@ async def new_partial(request: Request):
 @route("/partials/live")
 async def live_partial(request: Request):
     return page(request, "_live.html")
+
+
+@route("/live/{username}/watch")
+async def watch_live(request: Request):
+    """The live being recorded right now, as a video that keeps going until the live ends."""
+    u = request.path_params["username"]
+    rec = worker.recordings.get(u)
+    if not rec or rec.stopping:
+        a = db.account(u) or {}
+        # Between recordings: a dropped stream is picked up again within half a minute.
+        wait = bool(rec or (a.get("enabled") and a.get("do_lives") and a.get("is_live"))) and u not in worker.skip_rooms
+        return JSONResponse({"wait": wait, "over": not wait, "msg": "Seeing if they're still live..."}, status_code=404)
+    if watch.viewers >= watch.MAX_VIEWERS:
+        return JSONResponse({"msg": f"{watch.MAX_VIEWERS} live windows are already open. Close one first."}, status_code=503)
+    feed = watch.Feed(rec, lambda: worker.recordings.get(u) is rec and not rec.stopping
+                      and (rec.proc is None or rec.proc.returncode is None))
+    try:
+        await feed.open()
+    except watch.Unwatchable as e:
+        return JSONResponse({"wait": True, "msg": str(e)}, status_code=404)
+    except LookupError as e:
+        return JSONResponse({"msg": str(e)}, status_code=409)
+    return watch.WatchResponse(feed)
 
 
 @route("/partials/status")

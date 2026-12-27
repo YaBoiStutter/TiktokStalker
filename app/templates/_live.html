@@ -29,6 +29,7 @@
       {% if l.checked %}<tr><td>Checked</td><td class="grey">{{ l.checked|ago }}</td></tr>{% endif %}
     </table>
     {% if l.recording and not l.stopping %}
+    <button type="button" class="primary lv-watch" data-watch="{{ l.username }}">&#9654; Watch live</button>
     <form method="post" action="/accounts/{{ l.username }}/stop" onsubmit="return confirm('Stop recording @{{ l.username }}? The rest of this live is skipped.')">
       <button class="danger">Stop recording</button>
     </form>

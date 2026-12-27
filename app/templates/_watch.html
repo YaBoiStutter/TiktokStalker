@@ -1,0 +1,190 @@
+<div id="lw" class="lb" hidden>
+  <div class="lb-win" role="dialog" aria-modal="true" aria-labelledby="lw-title">
+    <div class="lb-bar">
+      <span id="lw-title"></span>
+      <span class="lb-ctl">
+        <a id="lw-tt" target="_blank" rel="noopener noreferrer">TikTok&nbsp;&#8599;</a>
+        <button type="button" id="lw-x" aria-label="Close">&times;</button>
+      </span>
+    </div>
+    <div class="lb-body"><div class="lb-stage lw-stage">
+      <video id="lw-v" controls playsinline></video>
+      <div id="lw-msg" class="lb-msg" role="status"></div>
+    </div></div>
+    <div class="lw-foot"><span id="lw-state"></span><button type="button" id="lw-jump" hidden>Jump to live</button></div>
+  </div>
+</div>
+<script>
+// Watch a live while it records. The server sends one endless MP4; this feeds it to the player bit by bit.
+(function () {
+  const $ = id => document.getElementById("lw-" + id), win = document.getElementById("lw"), v = $("v");
+  const MS = window.MediaSource || window.ManagedMediaSource;
+  let user = null, run = null, opener = null, retry = 0, since = 0;
+
+  function say(html, busy) {
+    $("msg").hidden = !html;
+    $("msg").innerHTML = (busy ? '<span class="spin" aria-hidden="true"></span> ' : "") + (html || "");
+    v.classList.toggle("dim", !!html);
+  }
+  const esc = s => String(s).replace(/[&<>"]/g, c => "&#" + c.charCodeAt(0) + ";");
+
+  // What's in the stream, from its header ("moov" box): null until enough has arrived.
+  function mime(b) {
+    const text = i => String.fromCharCode(b[i], b[i + 1], b[i + 2], b[i + 3]);
+    const num = i => (b[i] << 24 | b[i + 1] << 16 | b[i + 2] << 8 | b[i + 3]) >>> 0;
+    let at = 0;
+    while (at + 8 <= b.length && text(at + 4) !== "moov") at += num(at) || 8;
+    if (at + 8 > b.length || at + num(at) > b.length) return null;
+    const end = at + num(at), hex = n => n.toString(16).padStart(2, "0"), codecs = [];
+    for (let i = at; i < end - 4; i++) {
+      const t = text(i);
+      if (t === "avcC") codecs.push("avc1." + hex(b[i + 5]) + hex(b[i + 6]) + hex(b[i + 7]));
+      else if (t === "hvcC") {
+        let f = num(i + 6), r = 0;
+        for (let n = 0; n < 32; n++) { r = (r << 1 | f & 1) >>> 0; f >>>= 1; }
+        const p = b[i + 5];
+        codecs.push("hvc1." + ["", "A", "B", "C"][p >> 6] + (p & 31) + "." + r.toString(16) + "." + (p & 32 ? "H" : "L") + b[i + 16] + "." + b[i + 10].toString(16));
+      } else if (t === "esds") codecs.push("mp4a.40.2");
+    }
+    return 'video/mp4; codecs="' + codecs.join(",") + '"';
+  }
+
+  function halt() {
+    if (!run) return;
+    run.stop.abort();
+    clearInterval(run.timer);
+    clearTimeout(retry);
+    run = null;
+    if (v.src) URL.revokeObjectURL(v.src);
+    v.pause(); v.removeAttribute("src"); v.load();
+    $("jump").hidden = true;
+  }
+
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  async function connect(first) {
+    halt();
+    clearTimeout(retry);
+    if (first) since = Date.now();
+    const me = run = {stop: new AbortController(), edge: null}, name = user;
+    const mine = () => run === me;
+    const again = (why, ms) => { if (mine()) { say(esc(why), true); $("state").textContent = ""; retry = setTimeout(() => connect(false), ms); } };
+    if (!MS) { say("This browser can't play a live while it records. Try an up-to-date Chrome, Edge, Firefox or Safari."); return; }
+    if (first) say("Connecting&hellip;", true);  // otherwise it already says why it's trying again
+    $("state").textContent = "";
+    let r;
+    try {
+      r = await fetch("/live/" + encodeURIComponent(name) + "/watch", {credentials: "same-origin", signal: me.stop.signal});
+    } catch (e) { return again("Can't reach the app. Trying again\u2026", 4000); }
+    if (!mine()) return;
+    if (r.status === 401) { location.href = "/login"; return; }
+    if (!r.ok) {
+      const d = await r.json().catch(() => ({}));
+      if (d.wait && Date.now() - since < 180000) return again(d.msg, 3000);
+      if (mine()) say(d.over ? 'This live has ended.<br><a href="/u/' + encodeURIComponent(name) + '?kind=lives">See their saved lives</a>' : esc(d.msg || "That didn't work. Try again in a minute."));
+      return;
+    }
+    const ms = new MS(), rd = r.body.getReader();
+    v.disableRemotePlayback = true;  // Safari on iPhone insists
+    v.src = URL.createObjectURL(ms);
+    await new Promise(ok => ms.addEventListener("sourceopen", ok, {once: true}));
+    if (!mine()) return;
+    let sb = null, head = new Uint8Array(0), started = false;
+    const end = () => sb && sb.buffered.length ? sb.buffered.end(sb.buffered.length - 1) : 0;
+    const settle = () => sb.updating ? new Promise(ok => sb.addEventListener("updateend", ok, {once: true})) : null;
+    async function trim(keep) {
+      const to = v.currentTime - keep;
+      if (sb.buffered.length && to > sb.buffered.start(0) + 5) { sb.remove(0, to); await settle(); }
+    }
+    async function add(data) {
+      for (let tries = 0; ; tries++) {
+        try { sb.appendBuffer(data); await settle(); return; }
+        catch (e) {
+          if (e.name !== "QuotaExceededError" || tries > 40) throw e;
+          await trim(3); await sleep(500);  // full up: make room behind, or wait for some to be watched
+          if (!mine()) return;
+        }
+      }
+    }
+    v.onerror = () => { if (mine() && v.error) again("The picture broke up. Reconnecting\u2026", 1500); };
+    v.onended = () => { if (mine()) { again("The stream stopped. Seeing if they're still live\u2026", 2500); } };
+    me.timer = setInterval(() => {
+      if (!started || !mine()) return;
+      since = Date.now();
+      if (!$("msg").hidden) return;
+      const t = v.currentTime, b = v.buffered;
+      if (!v.paused && v.readyState < 3)  // step over a hole left by a hiccup in the stream
+        for (let i = 0; i < b.length; i++) if (b.start(i) > t && b.start(i) - t < 60) { v.currentTime = b.start(i) + 0.05; break; }
+      const behind = Math.max(0, Math.round(me.edge + performance.now() / 1000 - t));
+      $("jump").hidden = behind < 20;
+      const ago = behind < 60 ? behind + "s" : Math.floor(behind / 60) + "m " + behind % 60 + "s";
+      $("state").innerHTML = (behind < 20 ? '<span class="live">&#9679; LIVE</span> &middot; ' : "") + (v.paused ? "Paused, " : "") + ago + " behind";
+    }, 500);
+    me.jump = () => {
+      if (performance.now() / 1000 + me.edge - end() < 5) { v.currentTime = Math.max(v.currentTime, end() - 4); v.play().catch(() => {}); }
+      else connect(true);
+    };
+    try {
+      for (;;) {
+        while (mine() && sb && end() - v.currentTime > 45) await sleep(300);  // paused: let it wait on the server
+        const {done, value} = await rd.read();
+        if (!mine()) return;
+        if (done) break;
+        let data = value;
+        if (!sb) {
+          const joined = new Uint8Array(head.length + value.length);
+          joined.set(head); joined.set(value, head.length); head = data = joined;
+          const type = mime(joined);
+          if (!type) continue;
+          if (!MS.isTypeSupported(type)) {
+            me.stop.abort();
+            say("This browser can't play this live's video format (" + (type.includes("hvc1") ? "H.265" : esc(type)) + "). It's still being recorded.");
+            return;
+          }
+          sb = ms.addSourceBuffer(type);
+          head = null;
+        }
+        await add(data);
+        if (!mine()) return;
+        const edge = end() - performance.now() / 1000;
+        if (me.edge === null || edge > me.edge) me.edge = edge;
+        if (!started && sb.buffered.length && end() - sb.buffered.start(0) > 1.5) {
+          started = true;
+          v.currentTime = Math.max(sb.buffered.start(0) + 0.05, end() - 6);
+          say("");
+          v.play().catch(() => { if (mine()) { v.muted = true; v.play().catch(() => {}); } });  // sound not allowed yet
+        }
+        if (started) await trim(60);
+      }
+      if (started) { if (ms.readyState === "open") ms.endOfStream(); }
+      else again("Waiting for their video\u2026", 3000);
+    } catch (e) {
+      if (mine() && !v.error) again("Lost the stream. Reconnecting\u2026", 2000);
+    }
+  }
+
+  function close() {
+    halt();
+    clearTimeout(retry);
+    user = null;
+    win.hidden = true;
+    if (opener) opener = document.querySelector('[data-watch="' + CSS.escape(opener) + '"]');
+    if (opener) opener.focus();
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-watch]");
+    if (!b) return;
+    user = opener = b.dataset.watch;
+    $("title").textContent = "@" + user + " - live";
+    $("tt").href = "https://www.tiktok.com/@" + user + "/live";
+    win.hidden = false;
+    $("x").focus();
+    connect(true);
+  });
+  $("x").onclick = close;
+  $("jump").onclick = () => run && run.jump && run.jump();
+  win.addEventListener("click", e => { if (e.target === win) close(); });
+  document.addEventListener("keydown", e => { if (!win.hidden && e.key === "Escape") close(); });
+  window.addEventListener("pagehide", halt);
+})();
+</script>

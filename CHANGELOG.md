@@ -3,6 +3,10 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.22 - 2026-12-27
+- Watch lives while they're on: press "Watch live" in the Currently LIVE box. It plays the recording as it's made, a few seconds behind, with sound. You can pause it and jump back to live
+- It doesn't connect to TikTok again, so they can't see an extra viewer and the recording isn't affected
+
 ## 1.2.21 - 2026-12-25
 - Missed lives: if someone was live and it wasn't recorded, their account says when, and why if it's known. Their Lives tab keeps a list
 - TikTok regularly refuses every live check for a minute or so. The app now waits it out and checks everyone as soon as it answers, instead of each account waiting up to 10 minutes

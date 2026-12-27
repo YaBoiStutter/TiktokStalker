@@ -277,6 +277,7 @@ table.lv-kv td:first-child { color: var(--accent); font-weight: bold; white-spac
 table.lv-kv .err { margin: 0; }
 .lv form { margin: 6px 0 0; }
 .lv button { width: 100%; }
+.lv .lv-watch { margin-top: 6px; }
 table.lv-kv td.err { white-space: normal; width: auto; font-weight: normal; color: #c00; }
 
 /* ---- holidays (Easter eggs) ---------------------------------------------------------------- */
@@ -697,3 +698,13 @@ table.grid tbody tr.pinned { background: #fffae3; }
 .missedlog table { margin: 6px 0 0 14px; width: auto; }
 .missedlog .nv { white-space: nowrap; vertical-align: top; }
 .missedlog .help { margin-left: 14px; }
+
+/* watching a live */
+.lw-stage { min-width: min(320px, 84vw); min-height: min(420px, 60vh); }
+.lw-stage > * { grid-area: 1 / 1; }
+.lw-stage video.dim { visibility: hidden; }
+.lw-stage .lb-msg[hidden] { display: none; }
+.lw-stage .lb-msg a { color: #fff; }
+.lw-stage .spin { display: inline-block; vertical-align: -2px; margin-right: 4px; }
+.lw-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 24px; padding: 0 8px 5px;
+           font-size: 11px; color: #333; }
