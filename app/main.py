@@ -439,10 +439,13 @@ def accounts_ctx(request: Request) -> dict:
         avatars = {p.stem for p in config.AVATAR_DIR.glob("*.img")}
     except OSError:
         avatars = set()
+    missed = missed_ctx()
+    if shown := [a["username"] for a in accts if a["username"] in missed]:  # only the ones on this page
+        db.see_missed(shown)
     return {"accounts": accts, "recordings": recs, "busy": busy, "skipped": set(worker.skip_rooms),
             "sort": sort, "sort_rev": rev, "sorts": SORTS,
             "sort_dir": next(_FLIP[n] if rev else n for k, _, _, n in SORTS if k == sort),
-            "avatars": avatars, "missed": missed_ctx(), "page": page_no, "pages": pages, "n_accounts": total, "n_all": n_all,
+            "avatars": avatars, "missed": missed, "page": page_no, "pages": pages, "n_accounts": total, "n_all": n_all,
             "cat": cat, "cats": cats, "filters": filters, "in_category": cat in cats,
             "cat_q": urlencode({"cat": cat}) + "&" if cat else "",
             "first": (page_no - 1) * per + 1, "last": (page_no - 1) * per + len(accts)}
@@ -508,9 +511,16 @@ async def sort_accounts(request: Request):
 
 
 def missed_ctx() -> dict[str, dict]:
-    """The last week's missed lives for the accounts list, unless dismissed: username -> latest, and how many."""
+    """The last week's missed lives for the accounts list: username -> latest, and how many. Not the ones
+    dismissed, or first seen longer ago than the setting says."""
     out: dict[str, dict] = {}
+    try:
+        hours = float(db.settings()["missed_hours"])
+    except ValueError:
+        hours = 12
     for m in db.missed(days=7, hidden=False):
+        if hours and m["seen_at"] and time.time() - m["seen_at"] > hours * 3600:
+            continue
         out.setdefault(m["username"], {**m, "n": 0})["n"] += 1
     return out
 
@@ -673,7 +683,7 @@ async def settings_form(request: Request):
 
 NUMERIC = {"posts_interval": (5, 10080), "stories_interval": (5, 10080), "live_interval": (0.5, 1440),
            "initial_posts": (0, 100000), "recent_window": (1, 1000), "max_parallel": (1, 10),
-           "min_free_gb": (0, 100000), "per_page": (5, 500)}
+           "min_free_gb": (0, 100000), "per_page": (5, 500), "missed_hours": (0, 168)}
 
 
 @route("/settings", "POST")

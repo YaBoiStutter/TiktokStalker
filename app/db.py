@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS missed_lives (
     noticed  REAL NOT NULL,
     why      TEXT,
     hidden   INTEGER NOT NULL DEFAULT 0,
+    seen_at  REAL,
     PRIMARY KEY (username, room)
 );
 CREATE TABLE IF NOT EXISTS profile_history (
@@ -325,6 +326,11 @@ class DB:
         if not hidden:
             q += " AND hidden = 0"
         return [dict(r) for r in self.conn.execute(q + " ORDER BY started DESC", args)]
+
+    def see_missed(self, usernames: list[str]) -> None:
+        """These accounts' notices are on the user's screen: start their countdown, if it hasn't already."""
+        self.conn.executemany("UPDATE missed_lives SET seen_at = ? WHERE username = ? AND hidden = 0 AND seen_at IS NULL",
+                              [(time.time(), u) for u in usernames])
 
     def hide_missed(self, username: str) -> None:
         self.conn.execute("UPDATE missed_lives SET hidden = 1 WHERE username = ?", (username,))

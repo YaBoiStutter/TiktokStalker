@@ -29,6 +29,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "max_parallel": "2",        # simultaneous post/story download jobs (lives don't count)
     "remux_lives": "1",         # convert finished .ts recordings to .mp4
     "per_page": "25",           # accounts per page in the web UI
+    "missed_hours": "12",       # "missed a live" notices go this long after they're first seen (0 = stay)
     "holidays": "1",            # holiday banners and colours (St George's Day, Christmas...)
     "update_check": "1",        # look on GitHub twice a day for a newer version
     "acct_sort": "latest",      # how the account list is ordered (see SORTS in main.py)
