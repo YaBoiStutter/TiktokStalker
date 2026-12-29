@@ -108,7 +108,7 @@
         <form method="post" action="/accounts/{{ a.username }}/check"><button>Check now</button></form>
         <form method="post" action="/accounts/{{ a.username }}/backfill"><button title="Download their latest posts using the 'When adding an account' setting. Posts you already have are skipped.">Backfill</button></form>
         <form method="post" action="/accounts/{{ a.username }}/toggle/enabled"><button class="pause">{{ 'Pause' if a.enabled else 'Resume' }}</button></form>
-        <form method="post" action="/accounts/{{ a.username }}/delete" onsubmit="return confirm('Stop watching @{{ a.username }}? Downloaded files are kept.')"><button class="danger">Delete</button></form>
+        <form><button type="button" class="danger" data-del="{{ a.username }}" data-have="{% if a.bytes %}{{ a.n_posts }} post{{ 's' if a.n_posts != 1 }}, {{ a.n_stories }} stor{{ 'ies' if a.n_stories != 1 else 'y' }}, {{ a.n_lives }} live{{ 's' if a.n_lives != 1 }} ({{ a.bytes|size }}){% endif %}">Delete</button></form>
       </div></td>
     </tr>
     {% endfor %}

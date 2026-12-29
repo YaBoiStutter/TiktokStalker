@@ -1,0 +1,43 @@
+{# The Delete box, for any button with data-del="username" (data-have: what's saved, data-orphan: files only). #}
+<dialog id="delbox" class="delbox" aria-labelledby="del-title">
+  <form method="post" id="del-form">
+    <div class="lb-bar"><span id="del-title"></span><span class="lb-ctl"><button type="button" id="del-x" aria-label="Close">&times;</button></span></div>
+    <div class="del-body">
+      <p id="del-text"></p>
+      <label id="del-row"><input type="checkbox" name="files" value="1" id="del-files"> Delete their saved files too<br><b id="del-have"></b></label>
+      <p class="err" id="del-warn">The files are deleted for good. This can't be undone.</p>
+      <div class="del-btns"><button class="danger" id="del-go"></button> <button type="button" id="del-no">Cancel</button></div>
+    </div>
+  </form>
+</dialog>
+<script>
+(function () {
+  const $ = id => document.getElementById(id), box = $("delbox"), tick = $("del-files");
+  let orphan = false;
+  function label() {
+    $("del-warn").style.visibility = tick.checked ? "visible" : "hidden";
+    $("del-go").textContent = orphan ? "Delete the files" : tick.checked ? "Delete account and files" : "Stop watching";
+    $("del-go").classList.toggle("armed", tick.checked);
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest("[data-del]");
+    if (!b) return;
+    const u = b.dataset.del, have = b.dataset.have;
+    orphan = "orphan" in b.dataset;
+    $("del-form").action = "/accounts/" + encodeURIComponent(u) + "/delete";
+    $("del-title").textContent = "Delete @" + u;
+    $("del-text").textContent = orphan ? "You're not watching @" + u + " any more, but these files are still saved: " + have + "."
+      : "This stops watching @" + u + "." + (have ? " Their files are kept unless you tick the box." : " They have no saved files.");
+    $("del-row").hidden = orphan || !have;
+    $("del-have").textContent = have;
+    tick.checked = orphan;
+    label();
+    box.showModal();
+    $("del-no").focus();
+  });
+  tick.addEventListener("change", label);
+  $("del-x").onclick = $("del-no").onclick = () => box.close();
+  box.addEventListener("click", e => { if (e.target === box) box.close(); });
+  $("del-form").addEventListener("submit", () => setTimeout(() => box.close()));
+})();
+</script>

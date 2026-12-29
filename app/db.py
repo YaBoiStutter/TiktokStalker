@@ -69,6 +69,10 @@ CREATE TABLE IF NOT EXISTS profile_history (
 );
 CREATE INDEX IF NOT EXISTS profile_by_user ON profile_history (username, field, first_seen);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS versions (
+    since   REAL PRIMARY KEY,
+    version TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS seen (
     username TEXT, kind TEXT, item_id TEXT, at REAL,
     PRIMARY KEY (username, kind, item_id)
@@ -168,6 +172,22 @@ class DB:
     def snapshot(self) -> bytes:
         """The whole database as one self-contained SQLite file (includes anything still in the WAL)."""
         return self.conn.serialize()
+
+    # ---- which version of the app was running when ----
+    def note_version(self, version: str) -> None:
+        """Called at startup: remember when a different version took over."""
+        r = self.conn.execute("SELECT version FROM versions ORDER BY since DESC LIMIT 1").fetchone()
+        if not r or r["version"] != version:
+            self.conn.execute("INSERT OR REPLACE INTO versions (since, version) VALUES (?, ?)", (time.time(), version))
+
+    def version_at(self, when: float) -> str:
+        """The version running at that time, or "before vX" if that's from before this was kept track of."""
+        r = self.conn.execute("SELECT version FROM versions WHERE since <= ? ORDER BY since DESC LIMIT 1",
+                              (when,)).fetchone()
+        if r:
+            return f"v{r['version']}"
+        r = self.conn.execute("SELECT version FROM versions ORDER BY since LIMIT 1").fetchone()
+        return f"before v{r['version']}" if r else "?"
 
     # ---- settings ----
     def settings(self) -> dict[str, str]:
@@ -312,6 +332,14 @@ class DB:
         self.conn.execute("DELETE FROM accounts WHERE username = ?", (username,))
         self.conn.execute("DELETE FROM seen WHERE username = ?", (username,))
         self.conn.execute("DELETE FROM missed_lives WHERE username = ?", (username,))
+
+    def forget_files(self, username: str) -> list[str]:
+        """Drop everything kept about an account's saved files. Returns the IDs of its posts."""
+        ids = [r["item"] for r in self.conn.execute(
+            "SELECT DISTINCT item FROM files WHERE username = ? AND kind = 'posts' AND item IS NOT NULL", (username,))]
+        for t in ("files", "captions", "profile_history", "seen"):
+            self.conn.execute(f"DELETE FROM {t} WHERE username = ?", (username,))
+        return ids
 
     # ---- lives that happened but weren't recorded ----
     def add_missed(self, username: str, room: str, started: float, why: str) -> None:

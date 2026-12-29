@@ -19,7 +19,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import config, media, tiktok, updates
+from . import config, media, tiktok, trim, updates
 from .db import DB
 from .stats import size
 
@@ -225,6 +225,8 @@ class Worker:
         self.profile_busy: set[str] = set()
         self.photo_retry: dict[str, float] = {}  # slideshow id -> last try at fetching its missing photos
         self.busy: set[tuple[str, str]] = set()
+        self.jobs: dict[tuple[str, str], asyncio.Task] = {}  # the task behind each busy entry
+        self.erasing: set[str] = set()  # accounts whose files are being deleted
         self.renaming: set[str] = set()  # old usernames being moved to their new name
         self.rename_probe: dict[str, float] = {}  # username -> last "did they change their name?" lookup
         self.had_room: set[str] = set()  # accounts the live API knows (so "not found" there is suspicious)
@@ -428,10 +430,87 @@ class Worker:
             self.db.update_account(username, bytes=size)
 
     # ---------------------------------------------------------- internal --
-    def _spawn(self, coro) -> None:
+    def _spawn(self, coro) -> asyncio.Task:
         t = asyncio.create_task(coro)
         self.tasks.add(t)
         t.add_done_callback(self.tasks.discard)
+        return t
+
+    async def erase(self, username: str) -> str:
+        """Delete an account's saved files, after stopping anything still writing them. The account itself
+        has already been removed, so nothing new starts. Returns what happened, for the user."""
+        folder = config.DOWNLOAD_DIR / username
+        root = config.DOWNLOAD_DIR.resolve()
+        # Belt and braces: only ever a plain folder of that name directly inside the downloads folder.
+        if not username.strip(".") or folder.is_symlink() or folder.resolve() != root / username:
+            return f"@{username}'s folder isn't a normal one, so its files were left alone."
+        self.erasing.add(username)
+        try:
+            for (u, _), t in list(self.jobs.items()):
+                if u == username:
+                    t.cancel()
+            deadline = time.time() + 180
+            while any(u == username for u, _ in self.busy) or username in self.recordings \
+                    or username in self.profile_busy or trim.working(username):
+                if time.time() > deadline:
+                    log.warning("[%s] files not deleted: something was still using them", username)
+                    return f"@{username}'s files are still being used, so they weren't deleted. Try again in a few minutes."
+                await asyncio.sleep(0.3)
+
+            def remove() -> tuple[int, int, str]:
+                n = freed = 0
+                problem = ""
+                for kind in ("posts", "stories", "lives"):  # the app's own folders, not anything else put there
+                    top = folder / kind
+                    if top.is_symlink():
+                        continue
+                    for base, dirs, files in os.walk(top, topdown=False):
+                        for name in files:
+                            p = os.path.join(base, name)
+                            try:
+                                size_was = os.lstat(p).st_size
+                                os.unlink(p)
+                                n, freed = n + 1, freed + size_was
+                            except OSError as e:
+                                problem = e.strerror or str(e)
+                        for d in [os.path.join(base, d) for d in dirs] + ([base] if base == str(top) else []):
+                            try:
+                                os.unlink(d) if os.path.islink(d) else os.rmdir(d)
+                            except OSError:
+                                pass
+                try:
+                    folder.rmdir()  # only goes if it's empty
+                except OSError:
+                    pass
+                return n, freed, problem
+            n, freed, problem = await asyncio.to_thread(remove)
+            left = await asyncio.to_thread(scan_user, username)
+            if not problem:
+                self._forget_archived(self.db.forget_files(username))
+            self.db.replace_files(left, username)
+            media.prune(self.db)
+            self.total_bytes = self.db.conn.execute("SELECT COALESCE(SUM(bytes), 0) b FROM files").fetchone()["b"]
+            text = f"{n:,} file{'' if n == 1 else 's'} deleted, {size(freed)} freed"
+            log.info("[%s] %s%s", username, text, f" (some couldn't be: {problem})" if problem else "")
+            if problem:
+                return f"{text}, but some couldn't be deleted: {problem}."
+            return text + ("." if not left else f". {len(left)} other file{'' if len(left) == 1 else 's'} in their folder left alone.")
+        finally:
+            self.erasing.discard(username)
+
+    @staticmethod
+    def _forget_archived(ids: list[str]) -> None:
+        """Take posts out of the "already downloaded" list, so adding the account again fetches them."""
+        gone = {f"tiktok {i}" for i in ids}
+        if not gone:
+            return
+        try:
+            lines = config.ARCHIVE_PATH.read_text().splitlines()
+        except OSError:
+            return
+        tmp = config.ARCHIVE_PATH.with_name("archive.tmp")
+        tmp.write_text("".join(x + "\n" for x in lines if x not in gone))
+        os.replace(tmp, config.ARCHIVE_PATH)
 
     def tally_text(self) -> str:
         return ", ".join(f"{k} {ok} ok" + (f" / {bad} FAILED" if bad else "")
@@ -550,7 +629,8 @@ class Worker:
             finally:
                 self.busy.discard(key)
 
-        self._spawn(wrapper())
+        self.jobs[key] = t = self._spawn(wrapper())
+        t.add_done_callback(lambda t: self.jobs.pop(key, None) if self.jobs.get(key) is t else None)
 
     async def _resolve(self, username: str) -> dict:
         """Ensure we know the numeric user id / secUid (also returns live status)."""

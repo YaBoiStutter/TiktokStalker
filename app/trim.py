@@ -183,6 +183,10 @@ async def run(db, worker, username: str, rel: str, parts, join: bool, replace: b
         job["ended"] = time.time()
 
 
+def working(username: str) -> bool:
+    return any(j["user"] == username and j["state"] == "working" for j in jobs.values())
+
+
 def start(db, worker, username: str, rel: str, parts, join: bool, replace: bool) -> str:
     now = time.time()
     for k in [k for k, j in jobs.items() if j.get("ended") and now - j["ended"] > 3600]:

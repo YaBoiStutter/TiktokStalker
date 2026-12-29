@@ -3,6 +3,10 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.26 - 2026-12-29
+- Deleting an account can now delete their saved files too. Press Delete and tick the box; unless you do, the files are kept as before
+- The Properties box shows which version of Stalker saved each post, story or live. Anything saved before this update just says "before v1.2.26"
+
 ## 1.2.25 - 2026-12-29
 - The "Recount" button now lives in Settings, under Downloads
 

@@ -29,8 +29,11 @@
     <form method="post" action="/accounts/{{ username }}/check"><button>Check now</button></form>
     <form method="post" action="/accounts/{{ username }}/backfill"><button title="Download their latest posts using the 'When adding an account' setting, including any you deleted here. Posts you already have are skipped.">Backfill</button></form>
   </div>
+  {% elif counts.values()|sum %}
+  <div class="uact"><button type="button" class="danger" data-orphan data-del="{{ username }}" data-have="{% if counts.values()|sum %}{{ counts.posts }} post{{ 's' if counts.posts != 1 }}, {{ counts.stories }} stor{{ 'ies' if counts.stories != 1 else 'y' }}, {{ counts.lives }} live{{ 's' if counts.lives != 1 }} ({{ tiles[3][1] }}){% endif %}">Delete files&hellip;</button></div>
   {% endif %}
 </div>
+{% include "_delete.html" %}
 
 <h2>Overview</h2>
 <div class="section">
@@ -85,11 +88,9 @@
               </select>
               <button>Save</button></form>
             <span class="help">The highest quality to record their lives at. "Default" follows Settings.{% if not a.do_lives %} Lives are off for this account at the moment.{% endif %}</span></td></tr>
-    <tr><td class="k">Stop watching:</td>
-        <td><form method="post" action="/accounts/{{ username }}/delete" class="inline"
-                  onsubmit="return confirm('Stop watching @{{ username }}? Downloaded files are kept.')">
-              <button class="danger">Remove @{{ username }}</button></form>
-            <span class="help">Removes them from the account list. Their downloaded files are kept, and you can add them again any time.</span></td></tr>
+    <tr><td class="k">Delete:</td>
+        <td><button type="button" class="danger" data-del="{{ username }}" data-have="{% if counts.values()|sum %}{{ counts.posts }} post{{ 's' if counts.posts != 1 }}, {{ counts.stories }} stor{{ 'ies' if counts.stories != 1 else 'y' }}, {{ counts.lives }} live{{ 's' if counts.lives != 1 }} ({{ tiles[3][1] }}){% endif %}">Delete @{{ username }}&hellip;</button>
+            <span class="help">Stops watching them. You can choose to keep their saved files or delete those too. You can add them again any time.</span></td></tr>
   </table>
   {% elif kind == 'info' %}
   {% set pchk = a.profile_checked if a else None %}

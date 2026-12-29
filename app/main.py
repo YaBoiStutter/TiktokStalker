@@ -49,6 +49,7 @@ worker = Worker(db)
 
 @asynccontextmanager
 async def lifespan(app):
+    db.note_version(config.APP_VERSION)
     task = asyncio.create_task(worker.run())
     yield
     await worker.shutdown()
@@ -572,6 +573,8 @@ async def add_accounts(request: Request):
         u = normalize_username(raw)
         if u is None:
             bad.append(raw)
+        elif u in worker.erasing:
+            known.append(f"@{u}'s files are still being deleted - add them again in a minute")
         elif not db.account(u) and (now := db.renamed_to(u)):
             known.append(f"@{u} is now @{now}, which you're already watching")  # an old name of theirs
         elif db.add_account(u):
@@ -642,14 +645,28 @@ async def stop(request: Request):
 
 @route("/accounts/{username}/delete", "POST")
 async def delete(request: Request):
-    username = request.path_params["username"]
+    username = normalize_username(request.path_params["username"])
+    if not username:
+        return home(request)
+    files = (await request.form()).get("files") == "1"
+    was = db.account(username)
+    if files and username in worker.erasing:
+        return home(request, f"@{username}'s files are already being deleted.")
     await worker.stop_recording(username)
     db.delete_account(username)
     avatar_path(username).unlink(missing_ok=True)
-    log.info("removed %s (files kept)", username)
+    if files:
+        log.info("[%s] deleting the account and its files" if was else "[%s] deleting the files", username)
+        job = worker._spawn(worker.erase(username))
+        done, _ = await asyncio.wait([job], timeout=20)
+        what = f"Removed @{username}. " if was else f"@{username}: "
+        msg = what + (job.result() if done else "Their files are still being deleted - the log says when it's done.")
+    else:
+        log.info("removed %s (files kept)", username)
+        msg = f"Removed @{username}. Their files are kept."
     if urlparse(request.headers.get("referer") or "").path.startswith("/u/"):  # its own page is gone now
-        return back("/?" + urlencode({"msg": f"removed {username} (files kept)"}))
-    return home(request, f"removed {username} (files kept)")
+        return back("/?" + urlencode({"msg": msg}))
+    return home(request, msg)
 
 
 _IMG_TYPES = ((b"\xff\xd8", "image/jpeg"), (b"\x89PNG", "image/png"), (b"GIF8", "image/gif"))
@@ -981,7 +998,8 @@ async def user_props(request: Request):
     sizes = {r["path"]: r["bytes"] for r in db.conn.execute(
         f"SELECT path, bytes FROM files WHERE path IN ({','.join('?' * len(it['files']))})", it["files"])}
     sections = media.describe(rel, sizes.get(rel, 0), m)
-    post = [("Posted", stamp(it["ts"])), ("Downloaded", stamp(it["downloaded"]))]
+    post = [("Posted", stamp(it["ts"])), ("Downloaded", stamp(it["downloaded"])),
+            ("Stalker", db.version_at(it["downloaded"]))]
     if it["id"]:
         post.append(("Post ID", it["id"]))
     if it["type"] == "photos":

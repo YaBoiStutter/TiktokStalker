@@ -738,3 +738,16 @@ table.grid tbody tr.pinned { background: #fffae3; }
 .tr-save .danger.armed { background: #c00; color: #fff; }
 .tr.busy .tr-row, .tr.busy .tr-list, .tr.busy .tr-bar, .tr.busy .tr-join { opacity: .5; pointer-events: none; }
 @media (max-width: 640px) { .lb-bar, .lb-ctl { gap: 6px; } }
+
+/* the Delete box */
+.delbox { width: 360px; max-width: calc(100vw - 24px); box-sizing: border-box; padding: 0; background: #d4d0c8; color: #191919; border: 2px outset #fff; box-shadow: 4px 4px 0 rgba(0,0,0,.5); }
+.delbox::backdrop { background: rgba(16, 16, 40, .6); }
+.delbox form { margin: 0; }
+.del-body { padding: 10px 12px 12px; line-height: 1.5; }
+.del-body p { margin: 0 0 8px; }
+.del-body label { display: block; padding: 7px 8px; background: #fff; border: 2px inset #e8e8f2; }
+.del-body label[hidden] { display: none; }
+.del-body label b { margin-left: 22px; }
+.del-body .err { margin: 6px 0 8px; }
+.del-btns { display: flex; gap: 6px; }
+.del-btns .danger.armed { background: #c00; color: #fff; }

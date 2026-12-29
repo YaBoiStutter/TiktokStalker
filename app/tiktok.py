@@ -474,6 +474,16 @@ async def run_ytdlp(args: list[str], tag: str, proxy: str = "", raw: bool = Fals
     saved, errors = [], []
     root = str(config.DOWNLOAD_DIR.resolve())
     assert proc.stdout
+    try:
+        await _read_ytdlp(proc, saved, errors, root, tag, raw, meta)
+        return await proc.wait(), saved, errors
+    finally:
+        if proc.returncode is None:  # cancelled (their account was deleted, or the app is stopping)
+            proc.kill()
+            await proc.wait()
+
+
+async def _read_ytdlp(proc, saved: list, errors: list, root: str, tag: str, raw: bool, meta: dict | None) -> None:
     async for chunk in proc.stdout:
         line = chunk.decode(errors="replace").rstrip()
         if not line:
@@ -492,4 +502,3 @@ async def run_ytdlp(args: list[str], tag: str, proxy: str = "", raw: bool = Fals
         elif os.path.isfile(line) and os.path.realpath(line).startswith(root):
             saved.append(line)
             log.info("[%s] saved %s", tag, os.path.basename(line))
-    return await proc.wait(), saved, errors
