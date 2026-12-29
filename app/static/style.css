@@ -708,3 +708,38 @@ table.grid tbody tr.pinned { background: #fffae3; }
 .lw-stage .spin { display: inline-block; vertical-align: -2px; margin-right: 4px; }
 .lw-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 24px; padding: 0 8px 5px;
            font-size: 11px; color: #333; }
+
+/* trimming a live */
+.tr { width: 0; min-width: 100%; box-sizing: border-box; padding: 4px 8px 8px; font-size: 11px; }
+.tr[hidden], .lb-foot[hidden] { display: none; }
+.lb.trimming .lb-nav { display: none; }
+.lb.trimming .lb-stage video { max-height: max(180px, calc(100vh - 330px)); }
+.lb.trimming .lb-stage { min-width: min(430px, 88vw); }
+.tr-bar { position: relative; height: 26px; margin: 2px 7px 8px; background: #6a6a78; border: 2px inset #fff; cursor: pointer; touch-action: none; }
+.tr-part { position: absolute; top: 0; bottom: 0; min-width: 2px; background: var(--accent-hi); opacity: .85; }
+.tr-part.on { background: var(--accent); opacity: 1; z-index: 1; }
+.tr-part b { position: absolute; top: -3px; bottom: -3px; width: 9px; background: #d4d0c8; border: 2px outset #fff; box-sizing: border-box; cursor: ew-resize; }
+.tr-part b::before { content: ""; position: absolute; inset: -4px -7px; }  /* easier to grab */
+.tr-part b[data-end="a"] { left: -7px; } .tr-part b[data-end="b"] { right: -7px; }
+#tr-head { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: #e00; z-index: 2; pointer-events: none; }
+.tr-row { display: flex; flex-wrap: wrap; gap: 5px; }
+.tr-row button.on { border-style: inset; background: #c8c4bc; }
+.tr-list { margin: 7px 0; padding: 0; list-style: none; max-height: 78px; overflow-y: auto; background: #fff; border: 2px inset #e8e8f2; }
+.tr-list li { display: flex; align-items: center; }
+.tr-list li.on { background: #e4e4f2; }
+.tr-list button { border: 0; background: none; padding: 3px 6px; font-size: 11px; }
+.tr-list .go { flex: 1; text-align: left; }
+.tr-list .x { color: #c00; font-size: 13px; line-height: 1; }
+.tr-join { display: block; margin: 0 0 6px; }
+.tr-join[hidden] { display: none; }
+.tr-sum { margin: 0 0 7px; font-weight: bold; min-height: 1.3em; }
+.tr-sum .err { font-weight: normal; margin: 0; }
+.tr-save { margin-bottom: 6px; }
+.tr-save .danger.armed { background: #c00; color: #fff; }
+.tr.busy .tr-row, .tr.busy .tr-list, .tr.busy .tr-bar, .tr.busy .tr-join { opacity: .5; pointer-events: none; }
+.recount { display: inline; margin: 0 0 0 8px; }
+.recount button { padding: 0 6px; font-size: 11px; }
+.recount-row { margin: 0 0 10px; }
+.recount-row .recount { margin: 0 4px 0 0; }
+.recount-row .help { display: inline; }
+@media (max-width: 640px) { .lb-bar, .lb-ctl { gap: 6px; } }

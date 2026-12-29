@@ -23,7 +23,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
-from . import appearance, config, diagnose, holidays, logbuf, media, stats, tiktok, updates, watch
+from . import appearance, config, diagnose, holidays, logbuf, media, stats, tiktok, trim, updates, watch
 from .db import DB
 from .tiktok import normalize_username
 from .worker import Worker, avatar_path, live_quality, post_limit, scan_user
@@ -820,7 +820,8 @@ def prepare(username: str, kind: str, shown: list[dict]) -> list[dict]:
             "type": g["type"], "src": "/file/" + quote(g["primary"]),
             "images": ["/file/" + quote(p) for p in g["images"]] if g["type"] == "photos" else [],
             "audio": "/file/" + quote(g["audio"]) if g["audio"] else None,
-            "ts_file": g["primary"].endswith(".ts"), "tiktok": g["tiktok"],
+            "ts_file": g["primary"].endswith(".ts"), "bytes": g["bytes"],
+            "trim": kind == "lives" and g["primary"].lower().endswith(".mp4"), "tiktok": g["tiktok"],
             "title": stamp(g["ts"]), "kind": kind,
         })
     return play
@@ -1189,9 +1190,47 @@ async def updates_skip(request: Request):
     return JSONResponse({"ok": True})
 
 
+@route("/u/{username}/trim", "POST")
+async def trim_start(request: Request):
+    """Save the chosen parts of a live as a new video, and optionally delete the original."""
+    username = normalize_username(request.path_params["username"])
+    try:
+        body = await request.json()
+        key, parts = body["key"], body["parts"]
+        if not isinstance(parts, list) or len(parts) > 500:
+            raise ValueError
+    except (ValueError, KeyError, TypeError):
+        return JSONResponse({"ok": False, "msg": "Bad request."}, status_code=400)
+    it = next((g for g in user_items(username) if g["kind"] == "lives" and g["key"] == key), None) if username else None
+    if not it or not it["primary"].lower().endswith(".mp4") or not _saved_file(it["primary"]):
+        return JSONResponse({"ok": False, "msg": "That live isn't there any more."}, status_code=404)
+    try:
+        job = trim.start(db, worker, username, it["primary"], parts, bool(body.get("join")), body.get("replace") is True)
+    except trim.TrimError as e:
+        return JSONResponse({"ok": False, "msg": str(e)}, status_code=409)
+    return JSONResponse({"ok": True, "job": job})
+
+
+@route("/trim/{job}")
+async def trim_status(request: Request):
+    j = trim.jobs.get(request.path_params["job"])
+    if not j:
+        return JSONResponse({"state": "failed", "msg": "The app restarted before it finished. Check the Lives tab."}, status_code=404)
+    return JSONResponse({k: j.get(k) for k in ("state", "pct", "msg", "key")})
+
+
+@route("/recount", "POST")
+async def recount(request: Request):
+    """Count the files on disk now, rather than waiting for the daily count."""
+    msg = await worker.recount()
+    if urlparse(request.headers.get("referer") or "").path == "/stats":
+        return back("/stats?" + urlencode({"msg": msg}))
+    return home(request, msg)
+
+
 @route("/stats")
 async def stats_page(request: Request):
-    return page(request, "stats.html", **stats.build(db, worker))
+    return page(request, "stats.html", msg=request.query_params.get("msg"), **stats.build(db, worker))
 
 
 @route("/logs")

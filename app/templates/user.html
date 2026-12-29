@@ -162,6 +162,7 @@
     <div class="lb-bar">
       <span id="lb-title"></span>
       <span class="lb-ctl">
+        <button type="button" id="lb-trim" class="lb-pbtn" title="Keep only the good bits of this live" hidden>Trim</button>
         <button type="button" id="lb-pbtn" class="lb-pbtn" aria-pressed="false" aria-controls="lb-props" title="File details (I)">Properties</button>
         <a id="lb-tt" target="_blank" rel="noopener noreferrer">TikTok&nbsp;&#8599;</a>
         <a id="lb-dl" download>Download</a>
@@ -173,6 +174,7 @@
       <div id="lb-stage" class="lb-stage"></div>
       <button type="button" class="lb-nav next" id="lb-next" aria-label="Next">&rsaquo;</button>
     </div>
+    {% include "_trim.html" %}
     <div class="lb-audio" id="lb-audio" hidden>
       <span class="note" aria-hidden="true">&#9835;</span>
       <audio id="lb-snd" controls loop preload="none"></audio>
@@ -406,6 +408,16 @@
     card.appendChild(d);
   }
 
+  // ---- trimming a live (see _trim.html) ----
+  const tbtn = document.getElementById("lb-trim"), trim = trimmer(BASE, () => setTrim(false));
+  function setTrim(on) {
+    if (trim.busy()) return false;  // saving: stay put
+    if (on) trim.open(ITEMS[cur], stage.querySelector("video")); else trim.close();
+    lb.classList.toggle("trimming", on); tbtn.classList.toggle("on", on); foot.hidden = on;
+    return true;
+  }
+  tbtn.addEventListener("click", () => setTrim(!trim.on()));
+
   function live() { return ITEMS.map((it, i) => i).filter(i => !ITEMS[i].gone); }
   function show() {
     const it = ITEMS[cur];
@@ -434,6 +446,8 @@
     } else {
       const p = document.createElement("p"); p.className = "lb-msg"; p.textContent = "No preview for this file."; stage.appendChild(p);
     }
+    if (trim.on()) setTrim(false);
+    tbtn.hidden = !it.trim;
     sound(it);
     title.textContent = it.title;
     showCap(it);
@@ -455,6 +469,7 @@
     document.getElementById("lb-x").focus({preventScroll: true});
   }
   function close() {
+    if (trim.on() && !setTrim(false)) return toast("Still saving - this only takes a moment.");
     lb.hidden = true; stage.textContent = ""; document.body.classList.remove("noscroll");
     sound({});
     const card = grid && grid.querySelector(`.card[data-i="${cur}"] .thumb`);
@@ -476,9 +491,10 @@
   document.getElementById("lb-x").addEventListener("click", close);
   document.getElementById("lb-prev").addEventListener("click", () => step(-1));
   document.getElementById("lb-next").addEventListener("click", () => step(1));
-  lb.addEventListener("click", e => { if (e.target === lb) close(); });
+  lb.addEventListener("click", e => { if (e.target === lb && !trim.on()) close(); });  // don't lose a trim to a stray click
   document.addEventListener("keydown", e => {
     if (lb.hidden) return;
+    if (trim.on()) { if (e.key === "Escape") setTrim(false); else trim.key(e); return; }
     if (e.key === "Escape") close();
     else if ((e.key === "i" || e.key === "I") && !e.metaKey && !e.ctrlKey) setProps(!propsOn, true);
     else if (e.key === "ArrowLeft") step(-1);

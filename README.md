@@ -37,6 +37,7 @@ docker compose up -d --build
 - **Private accounts and 18+ lives** need cookies from a logged-in browser (a burner account that follows them). Paste them in Settings. Everything else is still fetched logged out.
 - **Region blocks or a blocked IP:** set a proxy in Settings.
 - **Watching a live:** press **Watch live** in the "Currently LIVE" box. It plays from the recording, a few seconds behind, so it only works for lives being recorded.
+- **Trimming a live:** open it from the Lives tab and press **Trim**. It cuts without re-encoding. It needs "Convert lives to MP4" on in Settings (it is by default).
 - **Stopping a live** skips the rest of that broadcast. Their next live still records.
 - **Something not working?** Check the Logs tab first. It's usually TikTok changing something, and an update fixes it. **Settings > Troubleshooting** downloads a report with the last 24 hours (or up to 7 days) of logs, each account's state and a connection test. Passwords and cookies are left out, but it lists the accounts you watch.
 - **Disk space:** downloads pause automatically when free space drops below 5 GB. You can change this in Settings.

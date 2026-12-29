@@ -3,6 +3,6 @@
   <tr><td class="k">Recording now:</td><td>{% if n_rec %}<span class="live">{{ n_rec }}</span>{% else %}0{% endif %}</td></tr>
   {% if live_down %}<tr><td class="k">Live checks:</td><td><span class="live">Not working</span> - the last one that worked was {{ live_down.since|ago }}. Lives may be missed until it's sorted.<div class="err">{{ live_down.why }}</div></td></tr>
   {% endif %}<tr><td class="k">Files saved:</td><td>{{ total }}</td></tr>
-  <tr><td class="k">Space used:</td><td>{% if total_bytes is none %}<span class="grey">counting&hellip;</span>{% else %}{{ total_bytes|size }}{% endif %}</td></tr>
+  <tr><td class="k">Space used:</td><td>{% if total_bytes is none %}<span class="grey">counting&hellip;</span>{% else %}{{ total_bytes|size }} <form method="post" action="/recount" class="recount" onsubmit="const b=this.querySelector('button');setTimeout(()=>{b.disabled=true;b.textContent='Counting\u2026'})"><button title="Count the files on disk now. Use it after deleting or adding files outside the app. It also happens by itself once a day.">Recount</button></form>{% endif %}</td></tr>
   <tr><td class="k">Activity:</td><td>{% if busy_any %}<span class="ok">Checking&hellip;</span>{% else %}Idle{% endif %}</td></tr>
 </table>

@@ -21,6 +21,7 @@ from pathlib import Path
 
 from . import config, media, tiktok, updates
 from .db import DB
+from .stats import size
 
 log = logging.getLogger("worker")
 
@@ -216,6 +217,7 @@ class Worker:
         self.live_why: dict[str, tuple[str, str]] = {}  # username -> (live room, why it couldn't be recorded)
         self.live_problem: str | None = None  # why live checks are failing; None once any of them works
         self.live_meta: dict[str, dict] = {}  # username -> {"started", "viewers", "checked"} while live
+        self.counting = asyncio.Lock()
         self.total_bytes: int | None = None  # whole downloads folder; None until the first count
         self.counted_at: float | None = None
         self.post_blips: set[str] = set()  # accounts whose last posts check hit a passing TikTok failure
@@ -356,7 +358,27 @@ class Worker:
                 log.exception("disk usage count failed")
             await asyncio.sleep(24 * 3600)
 
-    async def _count_all(self) -> None:
+    async def recount(self) -> str:
+        """The "Recount" button: look at the disk now, and say what changed."""
+        old_files = self.db.conn.execute("SELECT COUNT(*) n FROM files").fetchone()["n"]
+        old = self.total_bytes
+        if not await self._count_all(careful=True):
+            return "The downloads folder looks empty, so nothing was changed. Is it connected?"
+        files = self.db.conn.execute("SELECT COUNT(*) n FROM files").fetchone()["n"]
+        bits = []
+        if files != old_files:
+            bits.append(f"{abs(files - old_files):,} {'more' if files > old_files else 'fewer'}")
+        if old is not None and abs(self.total_bytes - old) >= 1000:
+            bits.append(f"{size(abs(self.total_bytes - old))} {'more' if self.total_bytes > old else 'less'}")
+        text = f"Recounted: {files:,} files, {size(self.total_bytes)}"
+        log.info("%s (%s)", text, ", ".join(bits) or "no change")
+        return f"{text} ({', '.join(bits)} than before)." if bits else f"{text}. It was already right."
+
+    async def _count_all(self, careful: bool = False) -> bool:
+        async with self.counting:
+            return await self._count_now(careful)
+
+    async def _count_now(self, careful: bool) -> bool:
         def scan() -> list[tuple]:
             rows = []
             try:
@@ -367,18 +389,31 @@ class Worker:
             for u in users:
                 rows += scan_user(u)
             return rows
+        def working() -> set[str]:  # saving something right now: its own code keeps count
+            return {u for u, kind in self.busy if kind != "live"} | set(self.recordings)
+        skip = working()
         rows = await asyncio.to_thread(scan)
+        skip |= working()
+        if careful and not rows and self.total_bytes:
+            return False  # more likely the disk isn't there than that everything's been deleted
         self.db.replace_files(rows)
         media.prune(self.db)
         if n := self.db.prune_captions():
             log.info("forgot %d caption(s) of files that are gone", n)
         sizes: dict[str, int] = {}
+        have: dict[tuple, set] = {}
         for r in rows:
             sizes[r[1]] = sizes.get(r[1], 0) + r[5]
+            have.setdefault((r[1], r[2]), set()).add(r[3] or r[0])
         for a in self.db.accounts():
-            self.db.update_account(a["username"], bytes=sizes.get(a["username"], 0))
+            u = a["username"]
+            # how many are saved, in case files were deleted or added outside the app
+            counts = {} if u in skip or not rows else {
+                f"n_{k}": len(have.get((u, k), ())) for k in ("posts", "stories", "lives")}
+            self.db.update_account(u, bytes=sizes.get(u, 0), **counts)
         self.total_bytes = sum(sizes.values())
         self.counted_at = time.time()
+        return True
 
     async def _measure(self, username: str) -> None:
         """Re-index one account's folder after it saved something."""

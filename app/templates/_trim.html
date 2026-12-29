@@ -1,0 +1,163 @@
+{# Trim window for lives, under the player. Its script is a function the viewer calls (see user.html). #}
+<div class="tr" id="tr" hidden>
+  <div class="tr-bar" id="tr-bar" title="Click to move, drag the ends of a part to adjust it"><div id="tr-parts"></div><i id="tr-head"></i></div>
+  <div class="tr-row">
+    <button type="button" id="tr-in" title="The part starts where the video is now (I)">Start here</button>
+    <button type="button" id="tr-out" title="The part ends where the video is now (O)">End here</button>
+    <button type="button" id="tr-add" title="Keep another bit from further on">+ Another part</button>
+    <button type="button" id="tr-play" aria-pressed="false" title="Play only the parts being kept">Preview</button>
+  </div>
+  <ol class="tr-list" id="tr-list"></ol>
+  <label class="tr-join" id="tr-joinrow" hidden><input type="checkbox" id="tr-join" checked> Join the parts into one video</label>
+  <div class="tr-sum" id="tr-sum" role="status"></div>
+  <div class="tr-row tr-save">
+    <button type="button" id="tr-copy">Save, keep original</button>
+    <button type="button" id="tr-swap" class="danger">Save, delete original</button>
+    <button type="button" id="tr-cancel">Cancel</button>
+  </div>
+  <div class="help">Nothing is re-encoded, so there's no quality lost. A part can start a few seconds early, because video can only be cut at certain points.</div>
+</div>
+<script>
+function trimmer(base, onClose) {
+  const $ = id => document.getElementById("tr-" + id), box = document.getElementById("tr"), bar = $("bar");
+  let it = null, v = null, parts = [], sel = 0, preview = false, busy = false, raf = 0, armed = 0;
+  const dur = () => v && isFinite(v.duration) ? v.duration : 0;
+  const pad = n => String(n).padStart(2, "0");
+  function clock(s) {
+    s = Math.max(0, s); const t = Math.floor(s + 0.05);
+    return (dur() >= 3600 ? Math.floor(t / 3600) + ":" + pad(Math.floor(t % 3600 / 60)) : Math.floor(t / 60)) + ":" + pad(t % 60);
+  }
+  const long = s => { s = Math.round(s); return s >= 3600 ? Math.floor(s / 3600) + "h " + pad(Math.floor(s % 3600 / 60)) + "m" : s >= 60 ? Math.floor(s / 60) + "m " + pad(s % 60) + "s" : s + "s"; };
+  const size = n => n >= 1e9 ? (n / 1e9).toFixed(2) + " GB" : n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + " MB" : Math.ceil(n / 1e3) + " KB";
+  function merged() {
+    const out = [];
+    [...parts].sort((a, b) => a.a - b.a).forEach(p => {
+      const l = out[out.length - 1];
+      if (l && p.a <= l.b + 0.05) l.b = Math.max(l.b, p.b); else out.push({a: p.a, b: p.b});
+    });
+    return out;
+  }
+  function draw() {
+    const d = dur(); if (!d) return;
+    $("parts").textContent = ""; $("list").textContent = "";
+    parts.forEach((p, i) => {
+      const e = document.createElement("div");
+      e.className = "tr-part" + (i === sel ? " on" : ""); e.dataset.i = i;
+      e.style.left = p.a / d * 100 + "%"; e.style.width = (p.b - p.a) / d * 100 + "%";
+      e.innerHTML = '<b data-end="a"></b><b data-end="b"></b>';
+      $("parts").appendChild(e);
+      const li = document.createElement("li"), go = document.createElement("button"), x = document.createElement("button");
+      li.className = i === sel ? "on" : "";
+      go.type = x.type = "button"; go.className = "go"; x.className = "x";
+      go.textContent = clock(p.a) + " \u2013 " + clock(p.b) + "  (" + long(p.b - p.a) + ")";
+      go.title = "Jump to this part"; go.onclick = () => { sel = i; v.currentTime = p.a; draw(); };
+      x.innerHTML = "&times;"; x.title = "Remove this part"; x.setAttribute("aria-label", "Remove part " + (i + 1));
+      x.hidden = parts.length < 2; x.onclick = () => { parts.splice(i, 1); sel = Math.min(sel, parts.length - 1); draw(); };
+      li.append(go, x); $("list").appendChild(li);
+    });
+    const m = merged(), keep = m.reduce((n, p) => n + p.b - p.a, 0), all = keep > d - 0.5;
+    $("joinrow").hidden = m.length < 2;
+    if (!busy) $("sum").textContent = all ? "Play or click along the bar, then press Start here and End here around the bit worth keeping."
+      : `Keeping ${long(keep)} of ${long(d)}, about ${size(it.bytes * keep / d)} of ${size(it.bytes)}`;
+    $("copy").disabled = $("swap").disabled = all || busy;
+    disarm();
+  }
+  function disarm() { clearTimeout(armed); armed = 0; $("swap").classList.remove("armed"); $("swap").textContent = "Save, delete original"; }
+  function loop() {
+    if (!v) return;
+    const d = dur();
+    if (d) $("head").style.left = v.currentTime / d * 100 + "%";
+    if (preview && !v.paused && !v.seeking) {
+      const m = merged(), t = v.currentTime;
+      if (!m.some(p => t >= p.a - 0.05 && t < p.b)) {
+        const n = m.find(p => p.a > t);
+        if (n) v.currentTime = n.a; else { v.pause(); setPreview(false); }
+      }
+    }
+    raf = requestAnimationFrame(loop);
+  }
+  function setPreview(on) { preview = on; $("play").classList.toggle("on", on); $("play").setAttribute("aria-pressed", String(on)); }
+  function mark(end) {
+    if (busy || !dur()) return;
+    const p = parts[sel], t = v.currentTime;
+    if (end === "a") { p.a = t; if (p.b - t < 0.5) p.b = Math.min(dur(), ...parts.filter(o => o !== p && o.a > t).map(o => o.a)); if (p.b - p.a < 0.5) p.a = Math.max(0, p.b - 0.5); }
+    else { p.b = t; if (t - p.a < 0.5) p.a = Math.max(0, ...parts.filter(o => o !== p && o.b < t).map(o => o.b)); if (p.b - p.a < 0.5) p.b = Math.min(dur(), p.a + 0.5); }
+    draw();
+  }
+  $("in").onclick = () => mark("a");
+  $("out").onclick = () => mark("b");
+  $("add").onclick = () => {
+    const d = dur(), t = v.currentTime, inside = parts.some(p => t >= p.a && t < p.b);
+    let a = inside ? Math.max(...parts.map(p => p.b)) : t;
+    if (d - a < 1) return toast("Move the video to a bit that isn't being kept yet, then press this.");
+    const next = Math.min(d, ...parts.filter(p => p.a > a).map(p => p.a));
+    parts.push({a: a, b: Math.min(next, a + Math.max(5, d / 20))});
+    sel = parts.length - 1; v.currentTime = a; draw();
+  };
+  $("play").onclick = () => { setPreview(!preview); if (preview) { v.currentTime = merged()[0].a; v.play(); } };
+  bar.addEventListener("pointerdown", e => {
+    const d = dur(); if (!d || busy) return;
+    e.preventDefault();
+    const h = e.target.closest("[data-end]"), pt = e.target.closest(".tr-part"), r = bar.getBoundingClientRect();
+    const at = ev => Math.min(d, Math.max(0, (ev.clientX - r.left) / r.width * d));
+    if (pt) sel = +pt.dataset.i;
+    const p = parts[sel], end = h && h.dataset.end;
+    const move = ev => {
+      let t = at(ev);
+      if (end === "a") p.a = t = Math.min(t, p.b - 0.5); else if (end === "b") p.b = t = Math.max(t, p.a + 0.5);
+      v.currentTime = Math.min(t, d - 0.05); draw();
+    };
+    bar.setPointerCapture(e.pointerId);
+    if (end) v.pause(); else move(e);
+    draw();
+    const up = () => { bar.removeEventListener("pointermove", move); bar.removeEventListener("pointerup", up); bar.removeEventListener("pointercancel", up); };
+    bar.addEventListener("pointermove", move); bar.addEventListener("pointerup", up); bar.addEventListener("pointercancel", up);
+  });
+  async function save(replace) {
+    busy = true; setPreview(false); v.pause(); draw(); disarm();
+    box.classList.add("busy"); $("sum").textContent = "Starting\u2026";
+    const fail = msg => { busy = false; box.classList.remove("busy"); draw(); $("sum").innerHTML = '<span class="err"></span>'; $("sum").firstChild.textContent = msg; };
+    try {
+      const r = await fetch(base + "/trim", {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({key: it.key, parts: merged().map(p => [p.a, p.b >= dur() - 0.05 ? p.b + 1 : p.b]), join: $("join").checked, replace})});
+      const j = await r.json();
+      if (!j.ok) return fail(j.msg);
+      for (let misses = 0; ;) {
+        await new Promise(ok => setTimeout(ok, 700));
+        let s;
+        try { s = await (await fetch("/trim/" + j.job, {credentials: "same-origin"})).json(); misses = 0; }
+        catch (e) { if (++misses > 20) return fail("Lost contact with the app. Check the Lives tab in a minute."); continue; }
+        if (s.state === "failed") return fail(s.msg);
+        if (s.state === "done") { location.href = base + "?kind=lives&msg=" + encodeURIComponent(s.msg); return; }
+        $("sum").textContent = `Saving\u2026 ${s.pct}%`;
+      }
+    } catch (e) { fail("Couldn't reach the app. Nothing was changed."); }
+  }
+  $("copy").onclick = () => save(false);
+  $("swap").onclick = () => {  // first press arms it, like Delete
+    if (armed) return save(true);
+    $("swap").classList.add("armed"); $("swap").textContent = "Sure? It can't be undone";
+    armed = setTimeout(disarm, 4000);
+  };
+  $("cancel").onclick = () => onClose();
+  return {
+    on: () => !!v, busy: () => busy,
+    open(item, video) {
+      it = item; v = video; parts = []; sel = 0; setPreview(false); box.hidden = false; $("sum").textContent = "";
+      const begin = () => { if (v !== video) return; parts = [{a: 0, b: dur()}]; draw(); };
+      if (dur()) begin(); else video.addEventListener("loadedmetadata", begin, {once: true});
+      cancelAnimationFrame(raf); loop();
+    },
+    close() { v = null; cancelAnimationFrame(raf); box.hidden = true; disarm(); },
+    key(e) {
+      const k = e.key.toLowerCase();
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (k === "i") mark("a"); else if (k === "o") mark("b");
+      else if (k === "arrowleft" || k === "arrowright") v.currentTime = Math.min(dur(), Math.max(0, v.currentTime + (k === "arrowleft" ? -1 : 1) * (e.shiftKey ? 1 : 5)));
+      else if (k === " " && !e.target.closest("button, input, video")) { if (v.paused) v.play(); else v.pause(); }
+      else return;
+      e.preventDefault();
+    }
+  };
+}
+</script>
