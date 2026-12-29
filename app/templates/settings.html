@@ -31,6 +31,9 @@
       <tr><td class="k"><label for="min_free_gb">Pause when free space is below:</label></td>
           <td><input class="num" id="min_free_gb" name="min_free_gb" type="number" min="0" step="1" value="{{ s.min_free_gb }}"> GB
               <span class="help">Stops new downloads and recordings so the disk can't fill up. 0 = off.</span></td></tr>
+      <tr><td class="k">Space used:</td>
+          <td>{% if total_bytes is none %}<span class="grey">counting&hellip;</span>{% else %}{{ total_bytes|size }}{% endif %} &nbsp;<button form="recount">Recount</button>
+              <span class="help">Counts the files on disk again. Use it after deleting or adding files outside the app. It also happens by itself once a day.</span></td></tr>
       <tr><td class="k"><label for="live_quality">Record lives at:</label></td>
           <td><select id="live_quality" name="live_quality">{% for k, label in qualities %}<option value="{{ k }}" {{ 'selected' if s.live_quality == k }}>{{ label }}{{ ' (usually 1080p)' if k == 'source' }}{{ ' - about half the size' if k == '720' }}</option>{% endfor %}</select>
               <span class="help">The highest quality to take. Lower is much smaller: an hour of 1080p is often 1&ndash;2.5 GB, 720p roughly half that.
@@ -80,6 +83,7 @@
 
   <div class="savebar"><button class="primary">Save settings</button></div>
 </form>
+<form id="recount" method="post" action="/recount" onsubmit="const b=document.querySelector('[form=recount]');setTimeout(()=>{b.disabled=true;b.textContent='Counting\u2026'})" hidden></form>
 <form id="updcheck" method="post" action="/updates/check" hidden></form>
 
 <h2 id="appearance">Appearance</h2>
@@ -159,7 +163,7 @@
 {% block scripts %}
 <script>
 (function () {
-  {% if msg %}if (location.hash === "#appearance") toast({{ msg|tojson }});  // the message box is off-screen up top{% endif %}
+  {% if msg %}if (["#appearance", "#recount"].includes(location.hash)) toast({{ msg|tojson }});  // the message box is off-screen up top{% endif %}
   // Appearance: show each change straight away (saving makes it stick).
   const f = document.getElementById("apform");
   if (!f) return;

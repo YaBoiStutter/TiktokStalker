@@ -16,13 +16,11 @@
 {% block body %}
 {% if counting %}<div class="msg">Still counting your files - refresh in a moment for the full picture.</div>{% endif %}
 
-{% if msg %}<div class="msg">{{ msg }}</div>{% endif %}
 <h2>Overview</h2>
 <div class="section">
   <div class="tiles">
     {% for label, value in tiles %}<div class="tile"><div class="tl">{{ label }}</div><div class="tv">{{ value }}</div></div>{% endfor %}
   </div>
-  <div class="recount-row"><form method="post" action="/recount" class="recount" onsubmit="const b=this.querySelector('button');setTimeout(()=>{b.disabled=true;b.textContent='Counting\u2026'})"><button title="Count the files on disk now. Use it after deleting or adding files outside the app. It also happens by itself once a day.">Recount</button></form> <span class="help">Counts the files on disk again. Use it after deleting or adding files outside the app.</span></div>
   {% if not split.empty %}
   <div class="seg" role="img" aria-label="Space by type: {% for s in split.segs %}{{ s.label }} {{ s.size }}{{ ', ' if not loop.last }}{% endfor %}">
     {% for s in split.segs %}<span class="hit-h" style="width:{{ s.pct }}%;background:{{ s.fill }}" data-tip="{{ s.label }}: {{ s.size }} ({{ '%.0f' % s.pct }}%)"></span>{% endfor %}

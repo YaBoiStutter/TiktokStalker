@@ -737,9 +737,4 @@ table.grid tbody tr.pinned { background: #fffae3; }
 .tr-save { margin-bottom: 6px; }
 .tr-save .danger.armed { background: #c00; color: #fff; }
 .tr.busy .tr-row, .tr.busy .tr-list, .tr.busy .tr-bar, .tr.busy .tr-join { opacity: .5; pointer-events: none; }
-.recount { display: inline; margin: 0 0 0 8px; }
-.recount button { padding: 0 6px; font-size: 11px; }
-.recount-row { margin: 0 0 10px; }
-.recount-row .recount { margin: 0 4px 0 0; }
-.recount-row .help { display: inline; }
 @media (max-width: 640px) { .lb-bar, .lb-ctl { gap: 6px; } }

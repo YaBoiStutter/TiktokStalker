@@ -69,7 +69,7 @@ content.addEventListener("submit", async (e) => {
       history.replaceState(null, "", at);
     }
     if (f.classList.contains("addrow")) { f.reset(); fitAdd(); }
-    for (const id of ["accounts", "status", "addcat", "topinfo"]) {
+    for (const id of ["accounts", "status", "addcat"]) {
       const fresh = doc.getElementById(id);
       if (fresh) document.getElementById(id).innerHTML = fresh.innerHTML;
     }

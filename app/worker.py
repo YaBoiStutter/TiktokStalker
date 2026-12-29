@@ -370,7 +370,7 @@ class Worker:
             bits.append(f"{abs(files - old_files):,} {'more' if files > old_files else 'fewer'}")
         if old is not None and abs(self.total_bytes - old) >= 1000:
             bits.append(f"{size(abs(self.total_bytes - old))} {'more' if self.total_bytes > old else 'less'}")
-        text = f"Recounted: {files:,} files, {size(self.total_bytes)}"
+        text = f"Recounted: {files:,} file{'' if files == 1 else 's'}, {size(self.total_bytes)}"
         log.info("%s (%s)", text, ", ".join(bits) or "no change")
         return f"{text} ({', '.join(bits)} than before)." if bits else f"{text}. It was already right."
 

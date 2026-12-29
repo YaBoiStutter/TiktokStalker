@@ -3,6 +3,9 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.25 - 2026-12-29
+- The "Recount" button now lives in Settings, under Downloads
+
 ## 1.2.24 - 2026-12-29
 - Trim lives: open a saved live and press "Trim" to keep only the good bits. Nothing is re-encoded, so it's quick and loses no quality. Keep several parts, joined or as separate videos, and choose whether to delete the original
 - New "Recount" button beside Space used, and on the Stats tab: counts the files on disk straight away. Use it after deleting files outside the app

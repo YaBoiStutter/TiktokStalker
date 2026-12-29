@@ -1222,15 +1222,12 @@ async def trim_status(request: Request):
 @route("/recount", "POST")
 async def recount(request: Request):
     """Count the files on disk now, rather than waiting for the daily count."""
-    msg = await worker.recount()
-    if urlparse(request.headers.get("referer") or "").path == "/stats":
-        return back("/stats?" + urlencode({"msg": msg}))
-    return home(request, msg)
+    return back("/settings?" + urlencode({"msg": await worker.recount()}) + "#recount")
 
 
 @route("/stats")
 async def stats_page(request: Request):
-    return page(request, "stats.html", msg=request.query_params.get("msg"), **stats.build(db, worker))
+    return page(request, "stats.html", **stats.build(db, worker))
 
 
 @route("/logs")
