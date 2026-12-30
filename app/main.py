@@ -111,6 +111,7 @@ templates.env.filters["hms"] = hms
 templates.env.filters["duration"] = duration
 templates.env.filters["resolution"] = resolution
 templates.env.filters["day"] = day
+templates.env.filters["big"] = lambda n: big(n)
 templates.env.filters["clock"] = lambda ts: time.strftime("%a %-d %b, %H:%M", time.localtime(ts))
 templates.env.filters["num"] = lambda n: "?" if n is None else f"{int(n):,}"
 templates.env.filters["stamp"] = stamp
@@ -830,6 +831,7 @@ def prepare(username: str, kind: str, shown: list[dict]) -> list[dict]:
         g["tiktok"] = tiktok_url(username, g)
         cap = caps.get(g["id"]) if g["id"] else None
         g["caption"] = (cap or {}).get("caption") or ""
+        g["views"], g["likes"] = (cap or {}).get("views"), (cap or {}).get("likes")
         play.append({
             "id": g["id"], "key": g["key"], "cap": caption_json(cap),
             # older posts saved before captions were kept: the viewer asks for it when opened
@@ -861,6 +863,60 @@ def user_summary(username: str, items: list[dict]) -> dict:
             ("Last download", ago(max(g["downloaded"] for g in items)) if items else "-"),
         ],
     }
+
+
+# A user's saved items: key, label, which way round, and whether it's only for posts (stories and lives have no counts).
+ITEM_SORTS = [
+    ("ts", "Date posted", "newest first", False),
+    ("duration", "Length", "longest first", False),
+    ("bytes", "File size", "biggest first", False),
+    ("views", "Views", "most first", True),
+    ("likes", "Likes", "most first", True),
+]
+_ITEM_FLIP = {**_FLIP, "longest first": "shortest first"}
+
+
+def item_sort(request: Request, kind: str) -> tuple[str, bool]:
+    """The order to show items in. The page passes along the one it was opened with, so that scrolling
+    down carries on in the same order even if it's been changed elsewhere since."""
+    q, s = request.query_params, db.settings()
+    sort, rev = (q["sort"], q.get("rev")) if "sort" in q else (s["item_sort"], s["item_sort_rev"])
+    if sort not in {k for k, _, _, posts_only in ITEM_SORTS if kind == "posts" or not posts_only}:
+        return "ts", False
+    return sort, rev == "1"
+
+
+def sorted_items(request: Request, username: str, kind: str, items: list[dict]) -> list[dict]:
+    """One kind of a user's items in the chosen order. Ones with nothing to go by always come last."""
+    items = [g for g in items if g["kind"] == kind]  # newest first already
+    sort, rev = item_sort(request, kind)
+    if sort == "ts":
+        return items[::-1] if rev else items
+    if sort == "bytes":
+        value = {g["key"]: g["bytes"] for g in items}
+    elif sort == "duration":
+        info = media.known(db, [g["primary"] for g in items])
+        value = {g["key"]: (info.get(g["primary"]) or {}).get("duration") for g in items}
+    else:
+        caps = db.captions(username, kind, [g["id"] for g in items if g["id"]])
+        value = {g["key"]: (caps.get(g["id"]) or {}).get(sort) for g in items}
+    return sorted(items, key=lambda g: (value[g["key"]] is None, (value[g["key"]] or 0) * (1 if rev else -1)))
+
+
+def big(n) -> str:
+    for div, unit in ((1e9, "B"), (1e6, "M"), (1e3, "K")):
+        if n >= div and n >= 1e4:
+            return f"{n / div:.1f}".rstrip("0").rstrip(".") + unit if n < div * 100 else f"{n / div:.0f}{unit}"
+    return f"{n:,}"
+
+
+@route("/u/{username}/sort", "POST")
+async def sort_items(request: Request):
+    form = await request.form()
+    if form.get("sort") in {k for k, *_ in ITEM_SORTS}:
+        db.set_setting("item_sort", str(form.get("sort")))
+        db.set_setting("item_sort_rev", "1" if form.get("rev") == "1" else "0")  # a new choice starts the usual way round
+    return home(request)
 
 
 def _user_kind(request: Request, counts: dict) -> str:
@@ -908,14 +964,17 @@ async def user_page(request: Request):
         kind, shown, nxt, play = request.query_params["kind"], [], None, []
     else:
         kind = _user_kind(request, summary["counts"])
-        shown, _, nxt = batch(request, [g for g in items if g["kind"] == kind])
+        shown, _, nxt = batch(request, sorted_items(request, username, kind, items))
         play = prepare(username, kind, shown)
     try:
         has_avatar = avatar_path(username).exists()
     except OSError:
         has_avatar = False
     s = db.settings()
-    return page(request, "user.html", username=username, a=a, kind=kind, kinds=KINDS, items=shown,
+    sort, rev = item_sort(request, kind)
+    sorts = [(k, label, note) for k, label, note, posts_only in ITEM_SORTS if kind == "posts" or not posts_only]
+    return page(request, "user.html", sort=sort, sort_rev=rev, sorts=sorts,
+                sort_dir=next(_ITEM_FLIP[n] if rev else n for k, _, n, _ in ITEM_SORTS if k == sort), username=username, a=a, kind=kind, kinds=KINDS, items=shown,
                 offset=0, next_offset=nxt, play=play, has_avatar=has_avatar,
                 limit=post_limit(a, s) if a else None, default_limit=post_limit({}, s),
                 missed=db.missed(username) if kind == "lives" else [],
@@ -932,9 +991,9 @@ async def user_more(request: Request):
     username = normalize_username(request.path_params["username"])
     items = user_items(username) if username else []
     kind = _user_kind(request, {k: 1 for k, _ in KINDS})
-    shown, start, nxt = batch(request, [g for g in items if g["kind"] == kind])
+    shown, start, nxt = batch(request, sorted_items(request, username, kind, items))
     play = prepare(username, kind, shown)
-    html = templates.get_template("_cards.html").render(items=shown, offset=start)
+    html = templates.get_template("_cards.html").render(items=shown, offset=start, sort=item_sort(request, kind)[0])
     return JSONResponse({"html": html, "play": play, "next": nxt})
 
 
@@ -1059,7 +1118,7 @@ async def user_info(request: Request):
     username = normalize_username(request.path_params["username"])
     items = user_items(username) if username else []
     kind = _user_kind(request, {k: 1 for k, _ in KINDS})
-    shown, _, _ = batch(request, [g for g in items if g["kind"] == kind])
+    shown, _, _ = batch(request, sorted_items(request, username, kind, items))
     todo = [g for g in shown if g["type"] in ("video", "photos")]
     infos = await asyncio.gather(*(media.ensure(db, g["primary"]) for g in todo), return_exceptions=True)
     out = {}

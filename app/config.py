@@ -34,6 +34,8 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "update_check": "1",        # look on GitHub twice a day for a newer version
     "acct_sort": "latest",      # how the account list is ordered (see SORTS in main.py)
     "acct_sort_rev": "0",
+    "item_sort": "ts",          # how a user's saved posts, stories and lives are ordered (see ITEM_SORTS)
+    "item_sort_rev": "0",
     "live_quality": "source",   # highest quality lives are recorded at: source, 1080, 720, 480 or 360
     "min_free_gb": "5",         # pause downloads/recordings below this much free space (0 = off)
     "proxy": "",                # optional http/socks proxy for everything

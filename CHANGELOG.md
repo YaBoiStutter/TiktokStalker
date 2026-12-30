@@ -3,6 +3,9 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.27 - 2026-12-30
+- Sort a user's posts, stories and lives by date, length or file size, and posts by views or likes too. The button beside it reverses the order, and the viewer's arrows follow it
+
 ## 1.2.26 - 2026-12-29
 - Deleting an account can now delete their saved files too. Press Delete and tick the box; unless you do, the files are kept as before
 - The Properties box shows which version of Stalker saved each post, story or live. Anything saved before this update just says "before v1.2.26"

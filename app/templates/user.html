@@ -149,6 +149,17 @@
   {% if not items %}
   <p class="grey empty-grid">No {{ kind }} saved{% if kind == 'stories' %} - stories are saved as they're posted, and vanish from TikTok after 24 hours{% elif kind == 'lives' %} - lives are recorded while they happen{% endif %}.</p>
   {% else %}
+  {% if counts[kind] > 1 %}
+  <form method="post" action="/u/{{ username }}/sort" class="sortbar">
+    <label for="sortby">Sort by</label>
+    <select id="sortby" name="sort" onchange="this.form.requestSubmit()">
+      {% for k, label, note in sorts %}<option value="{{ k }}" {{ 'selected' if k == sort }}>{{ label }}</option>{% endfor %}
+    </select>
+    <button name="rev" value="{{ '0' if sort_rev else '1' }}" class="sortdir" title="Reverse the order">
+      <span aria-hidden="true">{{ '&#9650;'|safe if sort_rev else '&#9660;'|safe }}</span> {{ sort_dir }}</button>
+    {% if sort in ('views', 'likes') %}<span class="help">Counts are from when each post was saved.</span>{% endif %}
+  </form>
+  {% endif %}
   <div class="mgrid" id="mgrid">
     {% include "_cards.html" %}
   </div>
@@ -206,7 +217,7 @@
 (function () {
   const USER = {{ username|tojson }}, KIND = {{ kind|tojson }};
   const ITEMS = {{ play|tojson }};
-  const BASE = `/u/${encodeURIComponent(USER)}`;
+  const BASE = `/u/${encodeURIComponent(USER)}`, ORDER = "&sort={{ sort }}&rev={{ '1' if sort_rev else '0' }}";
   const grid = document.getElementById("mgrid");
   let next = {{ next_offset|tojson }};      // offset of the next batch on the server, null at the end
   let total = {{ counts.get(kind, 0) }};
@@ -228,7 +239,7 @@
   // Lengths/resolutions not worked out yet: ask once per batch, fill them in.
   function fillInfo(offset) {
     if (!grid || !grid.querySelector(".dur.pending")) return;
-    fetch(`${BASE}/info?kind=${KIND}&offset=${offset}`, {credentials: "same-origin"})
+    fetch(`${BASE}/info?kind=${KIND}&offset=${offset}${ORDER}`, {credentials: "same-origin"})
       .then(r => r.ok ? r.json() : {}).then(info => {
         grid.querySelectorAll(".card").forEach(card => {
           const i = info[card.dataset.key];
@@ -249,7 +260,7 @@
     if (next === null) return Promise.resolve(false);
     if (loading) return loading;
     const at = next;
-    loading = fetch(`${BASE}/items?kind=${KIND}&offset=${at}`, {credentials: "same-origin"})
+    loading = fetch(`${BASE}/items?kind=${KIND}&offset=${at}${ORDER}`, {credentials: "same-origin"})
       .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then(j => {
         const tmp = document.createElement("div");

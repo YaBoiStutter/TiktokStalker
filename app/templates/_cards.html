@@ -12,6 +12,7 @@
     <div title="{{ it.ts|stamp }}"><b>{{ it.ts|day }}</b></div>
     <div class="grey">{{ it.ts|ago }}</div>
     <div class="grey">{{ it.bytes|size }}<span class="res">{% if it.info and it.info|resolution %} &middot; {{ it.info|resolution }}{% endif %}</span></div>
+    {% if sort in ('views', 'likes') %}<div class="sorted">{% if it[sort] is not none %}{{ '&#9654;'|safe if sort == 'views' else '&#9829;'|safe }} {{ it[sort]|big }} {{ sort }}{% else %}<span class="grey">{{ sort }} not known</span>{% endif %}</div>{% endif %}
     {% if it.caption %}<div class="ccap" title="{{ it.caption }}">{{ it.caption }}</div>{% endif %}
   </div>
   <div class="cbtns">
