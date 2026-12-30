@@ -3,6 +3,9 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.28 - 2026-12-30
+- Stalker has its own icon, in the browser tab and when added to a phone's home screen
+
 ## 1.2.27 - 2026-12-30
 - Sort a user's posts, stories and lives by date, length or file size, and posts by views or likes too. The button beside it reverses the order, and the viewer's arrows follow it
 

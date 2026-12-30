@@ -6,7 +6,9 @@
 <title>{% block title %}TikTok Stalker{% endblock %}</title>
 <link rel="stylesheet" href="/static/style.css?v={{ css_v }}">
 {% if theme_css %}<style id="theme">{{ theme_css|safe }}</style>{% endif %}
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' fill='%232c2c5a'/><rect x='3' y='3' width='10' height='10' fill='%239999cc'/></svg>">
+<link rel="icon" type="image/png" sizes="32x32" href="/static/img/icon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/static/img/icon-192.png">
+<link rel="apple-touch-icon" href="/static/img/icon-180.png">
 </head>
 <body class="{{ 'hol-' ~ holiday.theme if holiday }} {{ theme_body }}">
 {% if holiday and holiday.deco %}<div class="decor" aria-hidden="true">{% for b in holiday.bits %}<span style="left:{{ b.left }}%;font-size:{{ b.size }}px;animation-delay:-{{ '%.1f'|format(b.delay) }}s;animation-duration:{{ '%.1f'|format(b.dur) }}s{% if holiday.theme in ('bonfire', 'newyear') %};top:{{ (b.left * 7) % 90 }}%{% endif %}">{{ holiday.deco }}</span>{% endfor %}</div>{% endif %}
