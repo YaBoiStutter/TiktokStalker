@@ -3,6 +3,9 @@
 The app reads this file to show "What's new" when an update is available.
 Each version starts with a `## <version>` line; the lines under it starting with `- ` are shown.
 
+## 1.2.29 - 2026-12-31
+- New README with the logo and clearer instructions. Nothing in the app itself has changed, so there's no rush to update
+
 ## 1.2.28 - 2026-12-30
 - Stalker has its own icon, in the browser tab and when added to a phone's home screen
 
