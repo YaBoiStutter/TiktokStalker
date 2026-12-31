@@ -119,12 +119,8 @@ It relies on TikTok's unofficial web endpoints, so expect the odd hiccup.
 
 ## Keep it on your home network
 
-The web page is plain HTTP with one password, made for home use. **Don't port-forward it to the internet.** To reach it when you're out, use a VPN such as Tailscale or WireGuard, or put it behind a reverse proxy with HTTPS.
-
-## Please be decent
-
-Only archive things you have a right to keep, and respect people's privacy. This project isn't connected to TikTok.
+The web page is plain HTTP with one password, made for home use. **Don't port-forward it to the internet.** To reach it when you're out, use a VPN.
 
 ## AI usage
 
-This was heavily created with Claude.
+This was heavily created with my mate Claude.
