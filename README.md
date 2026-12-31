@@ -11,7 +11,6 @@ New posts, stories before they vanish, and lives recorded as they happen.
 
 </div>
 
-It's one small Docker container for your home server, run from a password-protected web page that looks like it's from 2003.
 
 ## Features
 
